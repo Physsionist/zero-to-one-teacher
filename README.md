@@ -4,7 +4,7 @@ Zero to One Teacher turns a topic or question into a source-linked learning prim
 The teacher assumes first-year college mathematical literacy and introduces subject-specific prerequisites.
 The core reading path targets 30 minutes or less.
 
-Try the [web preview](https://zero-to-one-teacher.catalogue-search-agent.workers.dev).
+Try the [web preview](https://zero-to-one-teacher.richardaw-projects.workers.dev).
 Sample lessons require no access code.
 Live generation requires the preview owner's access code.
 
