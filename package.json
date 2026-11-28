@@ -1,0 +1,52 @@
+{
+  "name": "zero-to-one-teacher",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "check": "npm run typecheck && npm test && npm run build",
+    "db:local": "wrangler d1 migrations apply teaching-agent-db --local",
+    "db:remote": "wrangler d1 migrations apply teaching-agent-db --remote",
+    "deploy": "npm run check && wrangler deploy",
+    "types": "wrangler types --include-runtime=false",
+    "dev:worker": "wrangler dev",
+    "test:smoke": "node scripts/smoke.mjs",
+    "test:browser": "node scripts/browser-check.mjs",
+    "test:live": "node --env-file-if-exists=.dev.vars scripts/live-smoke.mjs"
+  },
+  "dependencies": {
+    "@langchain/core": "1.5.1",
+    "@langchain/openai": "1.8.5",
+    "deepagents": "1.17.1",
+    "langchain": "1.6.8",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261128.1",
+    "@types/node": "24.19.4",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "5.2.0",
+    "esbuild": "0.25.12",
+    "playwright-core": "1.65.1",
+    "tsx": "4.23.15",
+    "typescript": "5.9.3",
+    "vite": "7.3.8",
+    "vitest": "3.2.7",
+    "wrangler": "4.169.0"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Physsionist/zero-to-one-teacher.git"
+  }
+}

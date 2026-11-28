@@ -1,0 +1,54 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "zero-to-one-teacher",
+  "workers_dev": true,
+  "preview_urls": false,
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-11-28",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "assets": {
+    "directory": "dist/client",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": [
+      "/api/*"
+    ]
+  },
+  "vars": {
+    "OPENAI_MODEL": "gpt-5.4",
+    "OPENAI_USE_RESPONSES_API": "true",
+    "OPENAI_REASONING_EFFORT": "low",
+    "OPENAI_REVIEW_REASONING_EFFORT": "medium",
+    "DAILY_LIVE_LIMIT": "10"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "teaching-agent-db",
+      "database_id": "7f2b8708-6c15-4445-84c7-d720181a02bb",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "workflows": [
+    {
+      "binding": "TEACHING",
+      "name": "zero-to-one-guides",
+      "class_name": "TeachingWorkflow"
+    }
+  ],
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.05
+    }
+  },
+  "account_id": "287fe74ed52499bbf143a9fb4eddfcfc",
+  "minify": true
+}

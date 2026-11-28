@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.wrangler/
+.cache/
+.env
+.env.*
+!.env.example
+.dev.vars*
+coverage/
+*.tsbuildinfo
+.DS_Store
+apps/ios/.build/
+apps/ios/**/xcuserdata/

@@ -1,0 +1,158 @@
+import { z } from 'zod';
+import { CreateGuideSchema, FeedbackSchema, ProfileUpdateSchema, initialProfile, type GuideSummary } from '../shared/schema';
+import { applyFeedback } from '../core/adaptation';
+import { samples, getSample } from '../core/sample';
+import { HttpError, one, publicJob, readGuide, readProfile, type JobRow, type Services } from './services';
+
+const now = () => new Date().toISOString();
+const expiry = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
+const hash = async (value: string) => new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)));
+async function secureEqual(a: string, b: string) {
+  const [x, y] = await Promise.all([hash(a), hash(b)]);
+  let difference = 0; for (let i = 0; i < x.length; i++) difference |= x[i] ^ y[i];
+  return difference === 0;
+}
+const hashToken = async (token: string) => [...await hash(token)].map(n => n.toString(16).padStart(2, '0')).join('');
+
+async function body(request: Request): Promise<unknown> {
+  if (!request.headers.get('content-type')?.startsWith('application/json')) throw new HttpError(415, 'Send JSON data.');
+  if (Number(request.headers.get('content-length') ?? 0) > 12_000) throw new HttpError(413, 'The request is too large.');
+  const reader = request.body?.getReader();
+  if (!reader) throw new HttpError(400, 'Send a request body.');
+  const decoder = new TextDecoder(); let size = 0; let text = '';
+  try {
+    while (true) {
+      const chunk = await reader.read(); if (chunk.done) break;
+      size += chunk.value.byteLength;
+      if (size > 12_000) { await reader.cancel(); throw new HttpError(413, 'The request is too large.'); }
+      text += decoder.decode(chunk.value, { stream: true });
+    }
+    return JSON.parse(text + decoder.decode());
+  } catch (error) { if (error instanceof HttpError) throw error; throw new HttpError(400, 'The request contains invalid JSON.'); }
+  finally { reader.releaseLock(); }
+}
+
+interface Session { tokenHash: string; profileId: string; unlocked: boolean; cookie?: string }
+async function session(request: Request, services: Services): Promise<Session> {
+  const token = request.headers.get('cookie')?.split(';').map(v => v.trim()).find(v => v.startsWith('fp_session='))?.slice(11);
+  if (token && /^[a-f0-9-]{72}$/.test(token)) {
+    const tokenHash = await hashToken(token);
+    const row = await one<{ profile_id: string; unlocked: number }>(services, 'SELECT profile_id, unlocked FROM sessions WHERE token_hash = ? AND expires_at > ?', [tokenHash, now()]);
+    if (row) return { tokenHash, profileId: row.profile_id, unlocked: Boolean(row.unlocked) };
+  }
+  const profileId = crypto.randomUUID(); const raw = crypto.randomUUID() + crypto.randomUUID(); const tokenHash = await hashToken(raw);
+  await services.db.transaction([
+    { sql: 'INSERT INTO profiles (id, body, updated_at) VALUES (?, ?, ?)', params: [profileId, JSON.stringify(initialProfile()), now()] },
+    { sql: 'INSERT INTO sessions (token_hash, profile_id, expires_at) VALUES (?, ?, ?)', params: [tokenHash, profileId, expiry(30)] },
+  ]);
+  const secure = new URL(request.url).protocol === 'https:' ? '; Secure' : '';
+  return { tokenHash, profileId, unlocked: false, cookie: `fp_session=${raw}; Path=/; HttpOnly; SameSite=Strict; Max-Age=2592000${secure}` };
+}
+async function spendQuota(services: Services, scope: string, limit: number) {
+  const result = await services.db.query({ sql: `INSERT INTO quota (scope, count, expires_at) VALUES (?, 1, ?)
+    ON CONFLICT(scope) DO UPDATE SET count = quota.count + 1 WHERE quota.count < ? RETURNING count`, params: [scope, expiry(2), limit] });
+  if (!result.rows.length) throw new HttpError(429, 'This preview has reached its usage limit. Please try again later.');
+}
+
+export async function handleAPI(request: Request, services: Services): Promise<Response> {
+  const url = new URL(request.url);
+  const headers = new Headers({ 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+  try {
+    if (!['GET', 'HEAD', 'POST', 'PATCH', 'DELETE'].includes(request.method)) throw new HttpError(405, 'Method not supported.');
+    if (!['GET', 'HEAD'].includes(request.method)) {
+      const origin = request.headers.get('origin');
+      const allowedOrigin = !origin || origin === url.origin || services.config.trustedOrigins?.includes(origin);
+      if (!allowedOrigin || request.headers.get('sec-fetch-site') === 'cross-site') throw new HttpError(403, 'Open this app directly to make changes.');
+    }
+    if (url.pathname === '/api/health') return Response.json({ status: 'ok', version: '0.1.0' }, { headers });
+    const user = await session(request, services);
+    if (user.cookie) headers.set('set-cookie', user.cookie);
+    const respond = (value: unknown, status = 200) => Response.json(value, { status, headers });
+    if (url.pathname === '/api/bootstrap' && request.method === 'GET') {
+      const guides = await services.db.query<GuideSummary>({ sql: 'SELECT id, title, subtitle, minutes, created_at AS createdAt, mode FROM guides WHERE profile_id = ? ORDER BY created_at DESC LIMIT 100', params: [user.profileId] });
+      return respond({ profile: await readProfile(services, user.profileId), guides: guides.rows,
+        liveAvailable: Boolean(services.config.apiKey && services.config.accessCode), unlocked: user.unlocked, samples });
+    }
+    if (url.pathname === '/api/unlock' && request.method === 'POST') {
+      await spendQuota(services, `unlock:global:${now().slice(0, 13)}`, 100);
+      const addressHash = await hashToken(request.headers.get('cf-connecting-ip') ?? 'local-development');
+      await spendQuota(services, `unlock:address:${addressHash}:${now().slice(0, 13)}`, 30);
+      await spendQuota(services, `unlock:${user.profileId}:${now().slice(0, 13)}`, 10);
+      const input = z.object({ code: z.string().min(1).max(200) }).parse(await body(request));
+      if (!services.config.accessCode || !await secureEqual(input.code, services.config.accessCode)) throw new HttpError(403, 'That access code did not match.');
+      await services.db.query({ sql: 'UPDATE sessions SET unlocked = 1 WHERE token_hash = ?', params: [user.tokenHash] });
+      return respond({ unlocked: true });
+    }
+    if (url.pathname === '/api/profile' && ['PATCH', 'DELETE'].includes(request.method)) {
+      const update = request.method === 'PATCH' ? ProfileUpdateSchema.parse(await body(request)) : null;
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const previous = await readProfile(services, user.profileId);
+        const next = update ? { ...previous, ...update, version: previous.version + 1 } : { ...initialProfile(), version: previous.version + 1 };
+        const result = await services.db.query({ sql: "UPDATE profiles SET body = ?, updated_at = ? WHERE id = ? AND json_extract(body, '$.version') = ?", params: [JSON.stringify(next), now(), user.profileId, previous.version] });
+        if (result.changes) return respond({ profile: next });
+      }
+      throw new HttpError(409, 'Your profile changed during this update. Try saving again.');
+    }
+    if (url.pathname === '/api/guides' && request.method === 'POST') {
+      const input = CreateGuideSchema.parse(await body(request));
+      if (input.parentGuideId) await readGuide(services, user.profileId, input.parentGuideId);
+      const profile = await readProfile(services, user.profileId);
+      if (input.mode === 'sample' && !getSample(input.query, profile)) throw new HttpError(400, 'Choose an available sample lesson. Custom topics require live generation.');
+      if (input.mode === 'live') {
+        if (!services.config.apiKey || !services.config.accessCode) throw new HttpError(503, 'Live generation is not configured. You can explore a sample lesson.');
+        if (!user.unlocked) throw new HttpError(403, 'Enter the preview access code to generate a personal guide.');
+        const active = await one<{ count: number }>(services, "SELECT count(*) AS count FROM jobs WHERE profile_id = ? AND status NOT IN ('ready', 'failed', 'cancelled')", [user.profileId]);
+        if ((active?.count ?? 0) >= 2) throw new HttpError(429, 'Two guides are already being prepared. Please wait for one to finish.');
+        await spendQuota(services, `live:global:${now().slice(0, 10)}`, services.config.dailyLiveLimit);
+        await spendQuota(services, `live:${user.profileId}:${now().slice(0, 10)}`, services.config.dailyLiveLimit);
+      } else await spendQuota(services, `sample:${user.profileId}:${now().slice(0, 10)}`, 50);
+      const id = crypto.randomUUID(); const time = now();
+      const admitted = await services.db.query({ sql: `INSERT INTO jobs (id, profile_id, input, profile_snapshot, status, message, created_at, updated_at)
+        SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE ? = 'sample' OR
+        (SELECT count(*) FROM jobs WHERE profile_id = ? AND status NOT IN ('ready', 'failed', 'cancelled')) < 2`,
+        params: [id, user.profileId, JSON.stringify(input), JSON.stringify(profile), 'queued', 'Your guide is queued.', time, time, input.mode, user.profileId] });
+      if (!admitted.changes) throw new HttpError(429, 'Two guides are already being prepared. Please wait for one to finish.');
+      try { await services.enqueue(id); }
+      catch { await services.db.query({ sql: "UPDATE jobs SET status = 'failed', message = ?, error = ? WHERE id = ?", params: ['The guide could not start.', 'Please try again.', id] }); throw new HttpError(503, 'The guide could not start. Please try again.'); }
+      return respond({ jobId: id }, 202);
+    }
+    const jobMatch = url.pathname.match(/^\/api\/jobs\/([a-zA-Z0-9-]+)$/);
+    if (jobMatch) {
+      const job = await one<JobRow>(services, 'SELECT * FROM jobs WHERE id = ? AND profile_id = ?', [jobMatch[1], user.profileId]);
+      if (!job) throw new HttpError(404, 'Job not found.');
+      if (request.method === 'GET') return respond(publicJob(job));
+      if (request.method === 'DELETE') {
+        const stopped = await services.db.query({ sql: "UPDATE jobs SET status = 'cancelled', message = ?, updated_at = ? WHERE id = ? AND status NOT IN ('ready', 'failed', 'cancelled')", params: ['You stopped this guide.', now(), job.id] });
+        if (!stopped.changes) return respond({ cancelled: job.status === 'cancelled', status: job.status });
+        try { await services.terminate?.(job.id); }
+        catch { console.error(JSON.stringify({ event: 'workflow_termination_pending', jobId: job.id })); }
+        return respond({ cancelled: true });
+      }
+    }
+    const guideMatch = url.pathname.match(/^\/api\/guides\/([a-zA-Z0-9-]+)(\/feedback)?$/);
+    if (guideMatch) {
+      const guide = await readGuide(services, user.profileId, guideMatch[1]);
+      if (!guideMatch[2] && request.method === 'GET') return respond(guide);
+      if (guideMatch[2] && request.method === 'POST') {
+        const feedback = FeedbackSchema.parse(await body(request)); const feedbackId = `${user.profileId}:${guide.id}:${feedback.idempotencyKey}`;
+        for (let attempt = 0; attempt < 5; attempt++) {
+          const previous = await readProfile(services, user.profileId);
+          if (await one(services, 'SELECT id FROM feedback WHERE id = ?', [feedbackId])) return respond({ profile: previous });
+          const next = applyFeedback(previous, guide, feedback);
+          const result = await services.db.transaction([
+            { sql: "UPDATE profiles SET body = ?, updated_at = ? WHERE id = ? AND json_extract(body, '$.version') = ? AND NOT EXISTS (SELECT 1 FROM feedback WHERE id = ?)", params: [JSON.stringify(next), now(), user.profileId, previous.version, feedbackId] },
+            { sql: 'INSERT OR IGNORE INTO feedback (id, profile_id, guide_id, body, created_at) SELECT ?, ?, ?, ?, ? WHERE changes() = 1', params: [feedbackId, user.profileId, guide.id, JSON.stringify(feedback), now()] },
+          ]);
+          if (result[0].changes) return respond({ profile: next });
+        }
+        throw new HttpError(409, 'Your profile changed while saving feedback. Please try again.');
+      }
+    }
+    throw new HttpError(404, 'This page was not found.');
+  } catch (error) {
+    if (error instanceof z.ZodError) return Response.json({ error: error.issues[0]?.message ?? 'Check your input.' }, { status: 400, headers });
+    if (error instanceof HttpError) return Response.json({ error: error.message }, { status: error.status, headers });
+    console.error(JSON.stringify({ event: 'api_error', path: url.pathname, errorType: error instanceof Error ? error.name : 'unknown' }));
+    return Response.json({ error: 'Something went wrong. Please try again.' }, { status: 500, headers });
+  }
+}
