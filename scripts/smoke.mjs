@@ -13,6 +13,9 @@ const bootstrap = await first('/api/bootstrap'); assert.equal(bootstrap.status, 
 assert.equal((await second('/api/bootstrap')).value.guides.length, 0);
 const invalid = await first('/api/guides', { method: 'POST', body: JSON.stringify({ query: 'An invented sample topic', mode: 'sample' }) });
 assert.equal(invalid.status, 400);
+const fixedSample = await first('/api/guides', { method: 'POST', body: JSON.stringify({ query: 'Entropy', mode: 'sample', instruction: 'Add a worked example.' }) });
+assert.equal(fixedSample.status, 400);
+assert.match(fixedSample.value.error, /Sample lessons are fixed/);
 const blocked = await first('/api/guides', { method: 'POST', headers: { origin: 'https://unrelated.example' }, body: JSON.stringify({ query: 'LLM inference', mode: 'sample' }) });
 assert.equal(blocked.status, 403);
 const created = await first('/api/guides', { method: 'POST', body: JSON.stringify({ query: bootstrap.value.samples[0].query, mode: 'sample', minutes: 25 }) });

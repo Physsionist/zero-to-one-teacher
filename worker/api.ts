@@ -95,6 +95,9 @@ export async function handleAPI(request: Request, services: Services): Promise<R
     }
     if (url.pathname === '/api/guides' && request.method === 'POST') {
       const input = CreateGuideSchema.parse(await body(request));
+      if (input.mode === 'sample' && (input.parentGuideId || input.instruction)) {
+        throw new HttpError(400, 'Sample lessons are fixed. Choose live generation to refine a primer.');
+      }
       if (input.parentGuideId) await readGuide(services, user.profileId, input.parentGuideId);
       const profile = await readProfile(services, user.profileId);
       if (input.mode === 'sample' && !getSample(input.query, profile)) throw new HttpError(400, 'Choose an available sample lesson. Custom topics require live generation.');

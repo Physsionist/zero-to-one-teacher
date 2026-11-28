@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
+import { checkMathRendering } from './math-browser-check.mjs';
 const base = process.env.TEST_BASE_URL ?? 'http://127.0.0.1:5173';
-const executablePath = process.env.CHROME_PATH ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const executablePath = process.env.CHROME_PATH ?? (process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : chromium.executablePath());
 const browser = await chromium.launch({ headless: true, executablePath });
 const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, deviceScaleFactor: 1 });
 const page = await context.newPage(); const errors = [];
@@ -35,5 +36,6 @@ try {
   const paragraphSize = await page.locator('.lesson-paragraph').first().evaluate(element => parseFloat(getComputedStyle(element).fontSize));
   assert.ok(paragraphSize >= 16, 'Lesson text must remain at least 16px on mobile.');
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify({ passed: true, checks: ['sample generation', 'all visual block types', 'profile editing', 'feedback submission', 'answer disclosure', 'mobile layout', 'readable mobile typography'], screenshots: ['home-desktop.png', 'reader-desktop.png', 'reader-mobile.png'] }));
+  const math = await checkMathRendering(browser, base);
+  console.log(JSON.stringify({ passed: true, checks: ['sample generation', 'all visual block types', 'profile editing', 'feedback submission', 'answer disclosure', 'mobile layout', 'readable mobile typography'], math, screenshots: ['home-desktop.png', 'reader-desktop.png', 'reader-mobile.png', 'math-desktop.png', 'math-mobile.png'] }));
 } finally { await browser.close(); }

@@ -1,7 +1,8 @@
 import { CreateGuideSchema, GuideSchema, ProfileSchema, type Guide, type LearningPlan, type Source } from '../shared/schema';
 import { getSample } from '../core/sample';
 import { plan, research, write, review, type PipelineConfig } from '../core/pipeline';
-import { one, updateJob, type JobRow, type Services } from './services';
+import { assertGuide, HARNESS_VERSION } from '../core/validation';
+import { one, readGuide, updateJob, type JobRow, type Services } from './services';
 
 export type StageRunner = <T>(name: string, run: () => Promise<T>) => Promise<T>;
 export async function runJob(jobId: string, services: Services, step: StageRunner) {
@@ -16,9 +17,9 @@ export async function runJob(jobId: string, services: Services, step: StageRunne
     if (Date.now() - Date.parse(job.created_at) > 15 * 60_000) throw new Error('JobDeadline');
   };
   async function cached<T>(name: string, action: () => Promise<T>): Promise<T> {
-    return step(name, async () => {
+    return step(`${HARNESS_VERSION}-${name}`, async () => {
       await assertActive();
-      const key = `runs/${job.profile_id}/${jobId}/${name}.json`;
+      const key = `runs/${job.profile_id}/${jobId}/${HARNESS_VERSION}/${name}.json`;
       const previous = await services.artifacts.get(key);
       if (previous) return JSON.parse(previous) as T;
       const value = await action();
@@ -32,7 +33,11 @@ export async function runJob(jobId: string, services: Services, step: StageRunne
     reviewReasoningEffort: services.config.reviewReasoningEffort, useResponsesApi: services.config.useResponsesApi,
     signal: AbortSignal.timeout(180_000) });
   try {
+    await assertActive();
+    if (input.mode === 'sample' && (input.parentGuideId || input.instruction)) throw new Error('SampleRefinementUnsupported');
+    const parentGuide = input.parentGuideId ? GuideSchema.parse(await readGuide(services, job.profile_id, input.parentGuideId)) : undefined;
     let guide: Guide;
+    let teachingPlan: LearningPlan | undefined;
     if (input.mode === 'sample') {
       guide = await cached('sample', async () => {
         await updateJob(services, jobId, 'writing', 'Opening the sample lesson.');
@@ -41,30 +46,31 @@ export async function runJob(jobId: string, services: Services, step: StageRunne
         return sample;
       });
     } else {
-      const teachingPlan = await cached<LearningPlan>('plan', async () => {
+      teachingPlan = await cached<LearningPlan>('plan', async () => {
         await updateJob(services, jobId, 'planning', 'Choosing a clear path through the topic.');
-        return plan(input, profile, config());
+        return plan(input, profile, config(), parentGuide);
       });
+      const currentPlan = teachingPlan;
       const sources = await cached<Source[]>('research', async () => {
         await updateJob(services, jobId, 'researching', 'Reading sources and examining the research frontier.');
-        return research(teachingPlan, config());
+        return research(currentPlan, config());
       });
       guide = await cached('write', async () => {
         await updateJob(services, jobId, 'writing', 'Building the explanation, examples, and visuals.');
-        return write(teachingPlan, sources, input, profile, config());
+        return write(currentPlan, sources, input, profile, config(), [], undefined, parentGuide);
       });
       let result = await cached('review', async () => {
         await updateJob(services, jobId, 'reviewing', 'Checking source support and the learning sequence.');
-        return review(guide, config());
+        return review(guide, config(), { request: input, parentGuide });
       });
       if (!result.passed) {
         guide = await cached('repair', async () => {
           await updateJob(services, jobId, 'writing', 'Repairing gaps found during review.');
-          return write(teachingPlan, sources, input, profile, config(), result.issues, guide);
+          return write(currentPlan, sources, input, profile, config(), result.issues, guide, parentGuide);
         });
         result = await cached('review-repair', async () => {
           await updateJob(services, jobId, 'reviewing', 'Checking the revised explanation.');
-          return review(guide, config());
+          return review(guide, config(), { request: input, parentGuide });
         });
       }
       if (!result.passed) throw new Error('ReviewFailed');
@@ -72,6 +78,8 @@ export async function runJob(jobId: string, services: Services, step: StageRunne
     }
     guide = GuideSchema.parse({ ...guide, id: jobId, query: input.query,
       provenance: { ...guide.provenance, profileVersion: profile.version } });
+    // Run outside stage caches, including after sample and reviewed draft cache hits.
+    guide = assertGuide(guide, guide.sources, input.minutes, teachingPlan, input);
     await cached('publish', async () => {
       await assertActive();
       const key = `guides/${job.profile_id}/${jobId}.json`;

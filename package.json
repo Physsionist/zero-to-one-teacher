@@ -19,12 +19,14 @@
     "dev:worker": "wrangler dev",
     "test:smoke": "node scripts/smoke.mjs",
     "test:browser": "node scripts/browser-check.mjs",
-    "test:live": "node --env-file-if-exists=.dev.vars scripts/live-smoke.mjs"
+    "test:live": "node --env-file-if-exists=.dev.vars scripts/live-smoke.mjs",
+    "test:live:math": "node --env-file-if-exists=.dev.vars --import tsx scripts/live-math-smoke.mjs"
   },
   "dependencies": {
     "@langchain/core": "1.5.1",
     "@langchain/openai": "1.8.5",
     "deepagents": "1.17.1",
+    "katex": "0.19.1",
     "langchain": "1.6.8",
     "react": "19.3.1",
     "react-dom": "19.3.1",

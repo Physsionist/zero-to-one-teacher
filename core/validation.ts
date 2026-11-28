@@ -1,15 +1,57 @@
-import { GuideSchema, type Guide, type LearningPlan, type Source } from '../shared/schema';
+import { GuideSchema, type CreateGuide, type Guide, type LearningPlan, type Source } from '../shared/schema';
+import { tokenizeMath, validateMathText } from '../shared/math';
 
-export const HARNESS_VERSION = '0.1.0';
+export const HARNESS_VERSION = '0.1.1';
 
 function words(text: string): number { return text.trim().split(/\s+/).filter(Boolean).length; }
 
+/** Generated prose only: user queries and evidence records are not lesson notation. */
+export function guideTextFields(guide: Guide): { path: string; text: string }[] {
+  const fields: { path: string; text: string }[] = [];
+  const collect = (value: unknown, path: string) => {
+    if (typeof value === 'string') fields.push({ path, text: value });
+    else if (Array.isArray(value)) value.forEach((item, index) => collect(item, `${path}.${index}`));
+    else if (value && typeof value === 'object') {
+      for (const [key, item] of Object.entries(value)) {
+        if (!['id', 'type', 'sourceIds', 'tone'].includes(key)) collect(item, `${path}.${key}`);
+      }
+    }
+  };
+  for (const key of ['title', 'subtitle', 'objectives', 'prerequisites', 'adaptation', 'sections', 'nextSteps'] as const) collect(guide[key], key);
+  return fields;
+}
+
+export function requiresMathRendering(request?: CreateGuide): boolean {
+  if (!request?.parentGuideId || !request.instruction) return false;
+  const notation = '(?:latex|katex|tex|math(?:ematical)?(?:\\s+(?:equations?|notation|formulas?))?|equations?|formula(?:e|s)?)';
+  const mentionsNotation = new RegExp(`\\b${notation}\\b`, 'i');
+  const negative = new RegExp(`\\b(?:no|without|avoid|remove|omit|exclude|instead\\s+of|rather\\s+than|don['’]t\\s+(?:use|render|show|include|add|display|write|typeset)|do\\s+not\\s+(?:use|render|show|include|add|display|write|typeset))\\s+(?:using\\s+|any\\s+|all\\s+)?${notation}\\b|\\b${notation}\\s+(?:should\\s+)?(?:not\\s+be\\s+used|is\\s+unnecessary)\\b`, 'i');
+  // Keep negative clauses local so a later request can still ask for body equations.
+  return request.instruction.split(/[.;\n]|\b(?:but|however|and)\b/i).some(clause => {
+    if (!mentionsNotation.test(clause) || negative.test(clause)) return false;
+    if (/\b(?:explain|describe|tell)\b.*\b(?:what|why|how)\b.*\b(?:latex|katex|tex)\b/i.test(clause)) return false;
+    return /\b(?:render|typeset|format|convert|rewrite|express|display|show|include|add|use|write|present|make)\b/i.test(clause)
+      || /\b(?:equations?|formulas?|math)\b.{0,60}\bin\s+(?:latex|katex|tex)\b/i.test(clause)
+      || /^\s*(?:latex|katex|tex)(?:\s+please)?\s*$/i.test(clause);
+  });
+}
+
 /** Structural checks supplement, rather than replace, evidence and teaching review. */
-export function validateGuide(value: unknown, sourceRegistry?: Source[], budget = 30, plan?: LearningPlan): string[] {
+export function validateGuide(value: unknown, sourceRegistry?: Source[], budget = 30, plan?: LearningPlan, request?: CreateGuide): string[] {
   const parsed = GuideSchema.safeParse(value);
   if (!parsed.success) return parsed.error.issues.map(issue => `${issue.path.join('.')}: ${issue.message}`).slice(0, 15);
   const guide = parsed.data;
   const issues: string[] = [];
+  const visibleFields = guideTextFields(guide);
+  let hasLessonEquation = false;
+  for (const { path, text } of visibleFields) {
+    const errors = validateMathText(text);
+    for (const issue of errors) issues.push(`${path}: ${issue}`);
+    if (!errors.length && path.startsWith('sections.') && path.includes('.blocks.') && !path.endsWith('.title')) hasLessonEquation ||= tokenizeMath(text).some(token => token.type === 'math');
+  }
+  if (requiresMathRendering(request) && !hasLessonEquation) {
+    issues.push('The requested mathematical notation is missing. Include a valid, compiled equation in a lesson block using $...$, $$...$$, \\(...\\), or \\[...\\].');
+  }
   const validIds = new Set(guide.sources.map(source => source.id));
   if (validIds.size !== guide.sources.length) issues.push('Source IDs must be unique.');
   if (guide.sources.length < 2 || guide.sources.length > 10) issues.push('Include two to ten actual sources.');
@@ -60,8 +102,8 @@ export function validateGuide(value: unknown, sourceRegistry?: Source[], budget 
   return [...new Set(issues)];
 }
 
-export function assertGuide(value: unknown, sources: Source[], budget: number, plan?: LearningPlan): Guide {
-  const issues = validateGuide(value, sources, budget, plan);
+export function assertGuide(value: unknown, sources: Source[], budget: number, plan?: LearningPlan, request?: CreateGuide): Guide {
+  const issues = validateGuide(value, sources, budget, plan, request);
   if (issues.length) throw new Error(`Guide validation failed: ${issues.join(' ')}`);
   return GuideSchema.parse(value);
 }

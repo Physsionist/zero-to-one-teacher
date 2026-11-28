@@ -12,9 +12,11 @@ flowchart TD
     Workflow --> Plan[Learning plan]
     Plan --> Research[Research agent]
     Research --> Writer[Writing agent]
-    Writer --> Review[Review agent]
+    Writer --> Compile[Math compilation checks]
+    Compile --> Review[Review agent]
     Review -->|One repair permitted| Writer
-    Review -->|Pass| Artifacts[D1: private versioned artifacts]
+    Review -->|Pass| Validate[Publication checks]
+    Validate --> Artifacts[D1: private versioned artifacts]
     Artifacts --> API
 ```
 
@@ -33,6 +35,29 @@ The outer Cloudflare Workflow owns stage transitions and recovery.
 The harness excludes shell access, filesystem tools, and recursive delegation.
 The research tools use fixed scholarly API hosts and bounded responses.
 The model receives retrieved text as untrusted evidence.
+
+Refinements load the previous guide through the same ownership checks as normal guide access.
+The planner, writer, and reviewer receive the original request and previous lesson.
+The reviewer checks requested changes alongside evidence and instructional quality.
+
+## Equation rendering and validation
+
+The web reader and workflow use the same KaTeX compiler.
+The compiler supports inline `\(...\)` and `$...$` equations.
+The compiler supports display `\[...\]` and `$$...$$` equations.
+The writer defines symbols and explains each equation in words.
+The compiler rejects malformed equations, unsupported commands, and unsafe extensions.
+The workflow checks generated lesson fields and preserves source excerpts as evidence.
+The workflow requires compiled lesson equations when a refinement explicitly requests math rendering.
+The workflow checks the final guide before publication, including restored stage outputs.
+
+The web reader provides MathML alongside visual equations.
+The web reader marks invalid equations in older saved guides without hiding their text.
+Browser checks verify fonts, equation markup, and mobile layout during releases and CI.
+Compilation checks do not establish mathematical correctness or verify every generated page's browser layout.
+The native client currently displays equation markup as text.
+
+## Execution limits
 
 The runtime enforces per-stage model-call limits and timeouts.
 The workflow stores completed stage artifacts in D1.

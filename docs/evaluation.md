@@ -8,6 +8,13 @@ Passing model review does not establish factual correctness or learning.
 - Unit checks cover source parsing, personalization, lesson validation, and actual DeepAgents tool loops.
 - API checks cover saved guides, ownership, feedback concurrency, profile reset, and access limits.
 - Browser checks cover the reader, diagrams, tables, feedback, and mobile layout.
+- Math checks compile inline and display equations using the web reader's compiler.
+- Math checks reject malformed equations, unsafe commands, excessive expansion, and omitted requested equations.
+- Refinement checks verify previous-guide ownership and requested-change context.
+- Browser checks verify equation fonts, MathML, mobile layout, and invalid saved-equation warnings.
+- CI runs API and browser checks without model calls.
+- `npm run test:live:math` checks a LaTeX refinement through the configured live backend.
+- The live math check uses model credits and saves private artifacts under `.cache`.
 - Native checks decode both sample guides and verify every block type.
 - Live checks exercise research, writing, review, and publication through Cloudflare Workflows.
 
@@ -38,6 +45,8 @@ Passing model review does not establish factual correctness or learning.
 - A reviewer independently recomputes worked examples and checks units.
 - A reviewer checks whether the guide explains every stated prerequisite and objective.
 - A reviewer checks whether each visual teaches a useful relationship.
+- A reviewer checks requested refinements against the previous guide and original instruction.
+- The workflow requires the final guide to pass deterministic publication checks.
 - Learners can access the complete core explanation without opening optional sections.
 - The team treats clarity ratings as preferences rather than demonstrated mastery.
 

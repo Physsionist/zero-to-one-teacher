@@ -26,6 +26,8 @@ The teacher introduces domain vocabulary and mathematical notation when needed.
 - Labels explain unfamiliar notation and visual encodings.
 - The writer removes visual details without an instructional purpose.
 - The renderer provides accessible text alongside visual structure.
+- The writer defines equation symbols and explains each equation's meaning.
+- The web reader typesets equations with KaTeX and provides accessible MathML.
 
 [Multimedia experiments](https://doi.org/10.1037/0022-0663.91.2.358) motivate placing explanations near corresponding visual elements.
 [Graphics experiments](https://doi.org/10.1016/j.chb.2012.03.026) distinguish satisfaction from learning effects.
