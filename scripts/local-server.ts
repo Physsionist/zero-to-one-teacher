@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdir, readFile, writeFile, rename } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, rename, readdir } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import { handleAPI } from '../worker/api';
 import { runJob } from '../worker/runner';
@@ -10,7 +10,18 @@ import { parseReasoningEffort } from '../worker/services';
 const root = resolve('.cache/local');
 await mkdir(root, { recursive: true });
 const sqlite = new DatabaseSync(resolve(root, 'teaching.sqlite'));
-sqlite.exec(await readFile(new URL('../migrations/0001_initial.sql', import.meta.url), 'utf8'));
+sqlite.exec('PRAGMA foreign_keys = ON');
+sqlite.exec('CREATE TABLE IF NOT EXISTS local_migrations (name TEXT PRIMARY KEY)');
+const migrations = new URL('../migrations/', import.meta.url);
+for (const name of (await readdir(migrations)).filter(name => /^\d+.*\.sql$/.test(name)).sort()) {
+  if (sqlite.prepare('SELECT name FROM local_migrations WHERE name = ?').get(name)) continue;
+  sqlite.exec('BEGIN IMMEDIATE');
+  try {
+    sqlite.exec(await readFile(new URL(name, migrations), 'utf8'));
+    sqlite.prepare('INSERT INTO local_migrations (name) VALUES (?)').run(name);
+    sqlite.exec('COMMIT');
+  } catch (error) { sqlite.exec('ROLLBACK'); throw error; }
+}
 sqlite.exec('PRAGMA journal_mode = WAL');
 function execute<T>(query: Query): QueryResult<T> {
   const statement = sqlite.prepare(query.sql);

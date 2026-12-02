@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { TeachingCapabilities } from './capabilities';
 
 export const SourceSchema = z.object({
   id: z.string(), title: z.string(), url: z.string().url(),
@@ -27,19 +28,46 @@ export const GuideSchema = z.object({
   objectives: z.array(z.string()), prerequisites: z.array(z.string()),
   adaptation: z.string(), sections: z.array(SectionSchema), sources: z.array(SourceSchema),
   nextSteps: z.array(z.string()),
-  provenance: z.object({ harnessVersion: z.string(), profileVersion: z.number(), model: z.string(), reviewed: z.boolean(), limitations: z.array(z.string()) }),
+  provenance: z.object({ harnessVersion: z.string(), profileVersion: z.number(), model: z.string(), reviewed: z.boolean(), limitations: z.array(z.string()),
+    parentGuideId: z.string().optional(), commentIds: z.array(z.string()).optional(),
+    adaptation: z.object({ inferredSkillIds: z.array(z.string()), saved: z.boolean(), limitation: z.string() }).optional(),
+  }),
 });
 export type Guide = z.infer<typeof GuideSchema>;
+
+export const CommentAnchorSchema = z.object({
+  sectionId: z.string().min(1).max(100), blockIndex: z.number().int().min(0).max(11),
+  quote: z.string().trim().min(3).max(2000),
+});
+const CommentFields = {
+  anchor: CommentAnchorSchema, text: z.string().trim().min(1).max(1200),
+  kind: z.enum(['change', 'question', 'praise', 'preserve']), remember: z.boolean().default(false),
+};
+export const CreateCommentSchema = z.object({ ...CommentFields, idempotencyKey: z.string().min(8).max(100) });
+export const CommentSchema = z.object({
+  ...CommentFields, id: z.string().min(1).max(100), guideId: z.string().min(1).max(100), createdAt: z.string(),
+});
+export type Comment = z.infer<typeof CommentSchema>;
+export type CreateComment = z.infer<typeof CreateCommentSchema>;
+export const TeachingStrategySchema = z.enum(['worked_example', 'define_notation', 'step_by_step', 'compare_cases', 'process_diagram', 'retrieval_practice', 'concise', 'deeper_reasoning']);
+export const TeachingSkillSchema = z.object({
+  id: z.string().min(1).max(100), strategy: TeachingStrategySchema,
+  scope: z.enum(['topic', 'general']), topic: z.string().trim().min(1).max(200),
+  sourceGuideId: z.string().min(1).max(100), sourceCommentIds: z.array(z.string().min(1).max(100)).min(1).max(12),
+  rationale: z.string().trim().min(10).max(600), createdAt: z.string(),
+});
+export type TeachingSkill = z.infer<typeof TeachingSkillSchema>;
 
 export const ProfileSchema = z.object({
   version: z.number(), background: z.string(), goals: z.string(),
   presentation: z.enum(['balanced', 'visual', 'examples', 'mathematical']),
   detail: z.enum(['concise', 'balanced', 'deep']),
   memories: z.array(z.object({ id: z.string(), topic: z.string(), observation: z.string(), source: z.enum(['feedback', 'explicit']), createdAt: z.string() })),
+  teachingSkills: z.array(TeachingSkillSchema).max(24).default([]),
 });
-export type Profile = z.infer<typeof ProfileSchema>;
+export type Profile = Omit<z.infer<typeof ProfileSchema>, 'teachingSkills'> & { teachingSkills?: TeachingSkill[] };
 export function initialProfile(): Profile {
-  return { version: 1, background: 'Analytical reader with first-year college mathematical literacy. Introduce subject-specific prerequisites.', goals: '', presentation: 'balanced', detail: 'balanced', memories: [] };
+  return { version: 1, background: 'Analytical reader with first-year college mathematical literacy. Introduce subject-specific prerequisites.', goals: '', presentation: 'balanced', detail: 'balanced', memories: [], teachingSkills: [] };
 }
 export const FeedbackSchema = z.object({
   idempotencyKey: z.string().min(8).max(100),
@@ -53,7 +81,9 @@ export const CreateGuideSchema = z.object({
   query: z.string().trim().min(3).max(1000), minutes: z.number().int().min(5).max(30).default(25),
   mode: z.enum(['sample', 'live']).default('live'),
   parentGuideId: z.string().optional(), instruction: z.string().trim().max(1000).optional(),
-});
+  commentIds: z.array(z.string().min(1).max(100)).max(12).optional(),
+}).refine(value => !value.commentIds?.length || Boolean(value.parentGuideId), 'Comments require a parent guide.')
+  .refine(value => !value.commentIds || new Set(value.commentIds).size === value.commentIds.length, 'Choose unique comments.');
 export type CreateGuide = z.infer<typeof CreateGuideSchema>;
 export const ProfileUpdateSchema = z.object({
   background: z.string().trim().max(800), goals: z.string().trim().max(800),
@@ -62,5 +92,5 @@ export const ProfileUpdateSchema = z.object({
 export type Stage = 'queued' | 'planning' | 'researching' | 'writing' | 'reviewing' | 'ready' | 'failed' | 'cancelled';
 export interface Job { id: string; status: Stage; message: string; guideId?: string; error?: string; createdAt: string; updatedAt: string }
 export interface GuideSummary { id: string; title: string; subtitle: string; minutes: number; createdAt: string; mode: 'sample' | 'live' }
-export interface Bootstrap { profile: Profile; guides: GuideSummary[]; liveAvailable: boolean; unlocked: boolean; samples: { id: string; title: string; query: string; description: string }[] }
+export interface Bootstrap { profile: Profile; guides: GuideSummary[]; liveAvailable: boolean; unlocked: boolean; capabilities: TeachingCapabilities; samples: { id: string; title: string; query: string; description: string }[] }
 export interface LearningPlan { title: string; scope: string; objectives: string[]; prerequisites: string[]; outline: { title: string; purpose: string }[]; researchQueries: string[]; adaptation: string }

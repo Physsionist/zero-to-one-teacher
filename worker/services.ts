@@ -1,4 +1,4 @@
-import type { Guide, Job, Profile, Stage } from '../shared/schema';
+import { ProfileSchema, type Guide, type Job, type Profile, type Stage } from '../shared/schema';
 export interface Query { sql: string; params?: (string | number | null)[] }
 export interface QueryResult<T> { rows: T[]; changes: number }
 export interface Database {
@@ -26,17 +26,23 @@ export async function one<T>(services: Services, sql: string, params: Query['par
 export async function readProfile(services: Services, profileId: string): Promise<Profile> {
   const row = await one<{ body: string }>(services, 'SELECT body FROM profiles WHERE id = ?', [profileId]);
   if (!row) throw new HttpError(401, 'Your session expired. Reload to start a new session.');
-  return JSON.parse(row.body);
+  return ProfileSchema.parse(JSON.parse(row.body));
 }
 export async function readGuide(services: Services, profileId: string, id: string): Promise<Guide> {
   const row = await one<{ artifact_key: string }>(services, 'SELECT artifact_key FROM guides WHERE id = ? AND profile_id = ?', [id, profileId]);
   if (!row) throw new HttpError(404, 'Guide not found.');
   const value = await services.artifacts.get(row.artifact_key);
   if (!value) throw new HttpError(503, 'This guide is temporarily unavailable.');
-  return JSON.parse(value);
+  const guide: Guide = JSON.parse(value);
+  // Publication commits strategy metadata with the profile and guide rows. The artifact stays immutable.
+  const publication = await one<{ adaptation_result: string | null }>(services,
+    'SELECT adaptation_result FROM jobs WHERE id = (SELECT job_id FROM guides WHERE id = ? AND profile_id = ?)', [id, profileId]);
+  if (publication?.adaptation_result) guide.provenance.adaptation = JSON.parse(publication.adaptation_result);
+  return guide;
 }
 export interface JobRow {
   id: string; profile_id: string; input: string; profile_snapshot: string;
+  comments_snapshot?: string; adaptation_result?: string | null;
   status: Stage; message: string; guide_id: string | null; error: string | null; created_at: string; updated_at: string;
 }
 export function publicJob(row: JobRow): Job {

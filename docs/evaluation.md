@@ -29,6 +29,20 @@ Passing model review does not establish factual correctness or learning.
 7. Repeat a short understanding check after several days.
 8. Compare correctness, transfer, retention, reading time, and generation cost.
 
+## Evaluate the feedback loop
+
+1. Keep the model, evidence, and reading budget comparable across candidates.
+2. Compare fixed teaching skills with feedback-adapted teaching skills.
+3. Counterbalance unfamiliar topics and candidate order across learners.
+4. Record requested edits and steering time across successive primers.
+5. Check factual correctness and performance on a new application question.
+6. Repeat the understanding check after several days.
+7. Record strategy removals, incorrect inferences, and generation cost.
+
+The intended outcome is fewer requested edits without weaker understanding or correctness.
+Fewer edits alone can reflect lower expectations or unnoticed errors.
+This comparison remains outstanding.
+
 ## Initial topic set
 
 | Prompt | Critical checks |

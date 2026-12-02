@@ -1,6 +1,6 @@
 # Zero to One Teacher
 
-Zero to One Teacher turns a topic or question into a source-linked learning primer.
+Zero to One Teacher creates source-linked primers and adapts its teaching skills from passage feedback.
 The teacher assumes first-year college mathematical literacy and introduces subject-specific prerequisites.
 The core reading path targets 30 minutes or less.
 
@@ -10,9 +10,11 @@ Live generation requires the preview owner's access code.
 
 - Generate primers through planning, research, writing, and review agents.
 - Explore explanations, comparison tables, process diagrams, and optional understanding checks.
-- Save guides and personalize future explanations through optional feedback.
+- Comment on passages, request revisions, and choose feedback to remember.
+- Inspect or remove inferred teaching preferences in your profile.
+- Export primers through your browser’s Save as PDF option.
 - Use the web client or the [native iPhone client](apps/ios/README.md).
-- Inspect the [architecture](docs/architecture.md) and [teaching principles](docs/teaching.md).
+- Inspect the [architecture](docs/architecture.md) and [teaching principles](docs/teaching.md), and [adaptation](docs/adaptation.md).
 
 ## Run locally
 

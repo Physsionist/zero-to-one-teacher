@@ -52,3 +52,18 @@ The [evaluation protocol](evaluation.md) describes the initial topic set and rel
 - Guides state their research cutoff and limitations.
 - Samples identify their historical source coverage.
 - Model review supplements deterministic checks and cannot establish truth.
+
+## Adapt from passage feedback
+
+- Readers attach comments to specific passages.
+- Readers choose which comments should inform future teaching.
+- The adaptation agent infers strategies from those comments.
+- The teacher keeps topic-specific strategies separate from general preferences.
+- The planner and writer receive supported strategies through compiled teaching skills.
+- Readers can inspect and remove inferred strategies.
+- The teacher preserves source accuracy and prerequisites during adaptation.
+- Feedback does not establish mastery or a fixed learning style.
+
+The intended outcome is fewer requested edits while preserving understanding.
+The project has not established that outcome through a human comparison study.
+The [adaptation guide](adaptation.md) describes the implementation and its limits.

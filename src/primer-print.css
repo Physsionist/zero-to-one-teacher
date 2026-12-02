@@ -1,0 +1,116 @@
+.primer-print-only { display: none; }
+
+@media print {
+  @page { size: A4; margin: 15mm; }
+
+  html, body { background: #fff !important; color: #111 !important; }
+  body[data-primer-print-active] { margin: 0 !important; }
+  [data-primer-print-hidden], .no-print, .sidebar, .topbar, .app-footer,
+  .guide-rail, .reading-progress, .mobile-toc, .followup-wrap,
+  .feedback-section, .feedback-saved, .modal-backdrop, .skip-link {
+    display: none !important;
+  }
+
+  [data-primer-print-path], .workspace, main, .guide-page, .guide-article {
+    display: block !important;
+    position: static !important;
+    float: none !important;
+    width: auto !important;
+    max-width: none !important;
+    min-width: 0 !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .guide-article { font: 11pt/1.55 Georgia, 'Times New Roman', serif; }
+  .guide-article * {
+    color: #111 !important;
+    background-color: transparent !important;
+    box-shadow: none !important;
+    text-shadow: none !important;
+    animation: none !important;
+    transition: none !important;
+  }
+  .guide-article :is(p, li, th, td, blockquote, dt, dd) {
+    font-size: 11pt !important;
+    line-height: 1.55 !important;
+    overflow-wrap: anywhere;
+    orphans: 3;
+    widows: 3;
+  }
+  .guide-title { font-size: 27pt !important; line-height: 1.15 !important; margin-top: 12pt; }
+  .guide-subtitle { font-size: 12pt !important; }
+  .lesson-section > h2, .next-steps h2, .primer-print-sources h2 { font-size: 19pt !important; }
+  .guide-article h3, .orientation-card h2 { font-size: 14pt !important; }
+  .guide-article :is(h1, h2, h3, h4, summary, figcaption) { break-after: avoid; }
+  .lesson-section { padding: 18pt 0 0; margin-top: 16pt; scroll-margin: 0; }
+  .guide-meta, .research-note { font-family: sans-serif; font-size: 9pt !important; }
+  .guide-meta svg, .research-note svg, .adaptation-note svg,
+  .orientation-card li > span, summary svg, .callout-icon { display: none !important; }
+  .research-note button, .adaptation-note button { display: none !important; }
+  .guide-article :is(.eyebrow, .figure-label, .lesson-section-label, .check-label) {
+    font-family: sans-serif;
+    font-size: 8pt !important;
+    letter-spacing: .5pt;
+  }
+  .orientation-card, .callout, .deep-dive, .understanding-check,
+  .comparison-figure, .process-figure {
+    border-color: #aaa !important;
+    border-radius: 0 !important;
+    margin: 15pt 0;
+    overflow: visible !important;
+  }
+  .orientation-card, .callout, .understanding-check { padding: 12pt; }
+  .callout { display: block; }
+  .deep-dive summary { padding: 10pt; }
+  .deep-dive > div { padding: 0 10pt 10pt; }
+  .guide-article details { content-visibility: visible !important; }
+  .guide-article details::details-content { content-visibility: visible !important; height: auto !important; }
+  .guide-article summary { list-style: none; cursor: auto; }
+  .guide-article summary::marker { content: ''; }
+  .guide-article details > :not(summary) { display: block !important; }
+
+  .table-scroll, .math-inline, .math-display { overflow: visible !important; max-width: 100% !important; }
+  .guide-article table { min-width: 0 !important; width: 100% !important; table-layout: fixed; }
+  .guide-article :is(th, td) { padding: 7pt; border-color: #aaa; }
+  .guide-article thead { display: table-header-group; }
+  .guide-article tr { break-inside: avoid; }
+  .math-inline { display: inline-block; }
+  .math-display > .katex-display { min-width: 0 !important; padding: 0; }
+  .math-display, .katex-display { break-inside: avoid; }
+  .guide-article .katex :is(span, annotation) { overflow-wrap: normal; }
+  .math-error-note { font-family: sans-serif; font-size: 8pt !important; }
+  .comparison-figure figcaption, .process-figure figcaption { padding: 12pt; }
+  .figure-takeaway { padding: 10pt 12pt; }
+  .process-steps { padding: 0 12pt 6pt; }
+  .process-steps > li { break-inside: avoid; }
+  .process-number { border-color: #555; }
+
+  .guide-article img {
+    display: block;
+    max-width: 100% !important;
+    max-height: 250mm !important;
+    height: auto !important;
+    object-fit: contain;
+    break-inside: avoid;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+  .guide-article svg { max-width: 100%; height: auto; break-inside: avoid; }
+  .citations button {
+    border: 0;
+    padding: 0 2pt;
+    height: auto;
+    min-width: 0;
+    font-size: 8pt;
+  }
+  .guide-article a { text-decoration: underline; }
+  .primer-print-only { display: block !important; }
+  .primer-print-sources { margin-top: 24pt; padding-top: 14pt; border-top: 1px solid #aaa; }
+  .primer-print-sources li { margin: 0 0 12pt; }
+  .primer-print-sources :is(a, .primer-source-url) { overflow-wrap: anywhere; word-break: break-word; }
+}

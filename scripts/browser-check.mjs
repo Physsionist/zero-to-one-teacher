@@ -16,6 +16,18 @@ try {
   assert.ok(await page.locator('.comparison-figure').count());
   assert.ok(await page.locator('.process-figure').count());
   assert.ok(await page.locator('.understanding-check').count());
+  await page.locator('.guide-article .teaching-capabilities summary').click();
+  assert.match(await page.locator('.guide-article .teaching-capabilities').innerText(), /Image generation is not connected/);
+  const passage = page.locator('.commentable-passage').first();
+  await passage.getByRole('button', { name: /Comment on passage/ }).click();
+  await page.getByLabel('Your comment', { exact: true }).fill('For all topics, introduce notation through a small worked example.');
+  assert.equal(await page.getByRole('checkbox', { name: 'Use this feedback to adapt future primers' }).isChecked(), true);
+  await page.getByRole('button', { name: 'Save comment', exact: true }).click();
+  await page.getByText('Comment saved. Select Update primer to apply your feedback.').waitFor();
+  assert.match(await page.locator('.saved-comments').innerText(), /introduce notation through a small worked example/);
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.locator('.saved-comments').waitFor();
+  assert.match(await page.locator('.saved-comments').innerText(), /introduce notation through a small worked example/);
   await page.screenshot({ path: '.cache/reader-desktop.png', fullPage: true });
   await page.getByRole('button', { name: /Your learning profile/ }).click();
   await page.getByLabel('Explanation style', { exact: true }).selectOption('visual');
@@ -29,6 +41,26 @@ try {
   const check = page.locator('.understanding-check details').first();
   await check.locator('summary').click();
   assert.equal(await check.getAttribute('open'), '');
+  const readerTitle = await page.title();
+  const openDetails = await page.locator('.guide-article details[open]').count();
+  // Exercise the real export preparation and native PDF renderer without showing a print dialog.
+  await page.evaluate(() => { window.print = () => window.dispatchEvent(new Event('beforeprint')); });
+  await page.getByRole('button', { name: 'Export PDF', exact: true }).click();
+  await page.waitForFunction(() => document.body.hasAttribute('data-primer-print-active'));
+  await page.emulateMedia({ media: 'print' });
+  assert.equal(await page.locator('.guide-article details:not([open])').count(), 0);
+  assert.equal(await page.locator('.sidebar').isVisible(), false);
+  assert.equal(await page.locator('.primer-comments').isVisible(), false);
+  assert.equal(await page.locator('.primer-print-sources').isVisible(), true);
+  await page.screenshot({ path: '.cache/primer-print.png', fullPage: true });
+  const pdf = await page.pdf({ path: '.cache/primer-export.pdf', format: 'A4', printBackground: true, preferCSSPageSize: true });
+  assert.equal(pdf.subarray(0, 5).toString(), '%PDF-');
+  assert.ok(pdf.length > 10_000, 'The exported PDF should contain the complete typeset primer.');
+  await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+  await page.emulateMedia({ media: null });
+  assert.equal(await page.title(), readerTitle);
+  assert.equal(await page.locator('.guide-article details[open]').count(), openDetails);
+  assert.equal(await page.locator('.sidebar').isVisible(), true);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: '.cache/reader-mobile.png', fullPage: true });
@@ -37,5 +69,5 @@ try {
   assert.ok(paragraphSize >= 16, 'Lesson text must remain at least 16px on mobile.');
   assert.deepEqual(errors, []);
   const math = await checkMathRendering(browser, base);
-  console.log(JSON.stringify({ passed: true, checks: ['sample generation', 'all visual block types', 'profile editing', 'feedback submission', 'answer disclosure', 'mobile layout', 'readable mobile typography'], math, screenshots: ['home-desktop.png', 'reader-desktop.png', 'reader-mobile.png', 'math-desktop.png', 'math-mobile.png'] }));
+  console.log(JSON.stringify({ passed: true, checks: ['sample generation', 'all visual block types', 'capability disclosure', 'anchored comments persist after reload', 'profile editing', 'feedback submission', 'answer disclosure', 'PDF export includes expanded content and sources', 'PDF export restores reader state', 'mobile layout', 'readable mobile typography'], math, pdf: 'primer-export.pdf', screenshots: ['home-desktop.png', 'reader-desktop.png', 'reader-mobile.png', 'primer-print.png', 'math-desktop.png', 'math-mobile.png'] }));
 } finally { await browser.close(); }

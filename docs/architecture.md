@@ -2,6 +2,7 @@
 
 The application separates teaching decisions from infrastructure.
 Both clients use the same lesson schema and HTTP API.
+The web client also supports passage comments and PDF export.
 
 ```mermaid
 flowchart TD
@@ -16,8 +17,18 @@ flowchart TD
     Compile --> Review[Review agent]
     Review -->|One repair permitted| Writer
     Review -->|Pass| Validate[Publication checks]
-    Validate --> Artifacts[D1: private versioned artifacts]
+    Validate --> Publish[Publish primer and eligible teaching skills]
+    Publish --> Artifacts[D1: private versioned artifacts]
     Artifacts --> API
+    API --> Read[Reader studies primer]
+    Read --> Comments[Reader comments on passages]
+    Comments --> Revision[Revision uses selected comments]
+    Revision --> Workflow
+    Comments --> Remember[Reader chooses feedback to remember]
+    Remember --> Adapt[Adaptation agent proposes teaching strategies]
+    Adapt --> Plan
+    Publish --> Skills[Save learner teaching skills]
+    Skills -->|Next question| Plan
 ```
 
 ## Teaching execution
@@ -37,7 +48,7 @@ The research tools use fixed scholarly API hosts and bounded responses.
 The model receives retrieved text as untrusted evidence.
 
 Refinements load the previous guide through the same ownership checks as normal guide access.
-The planner, writer, and reviewer receive the original request and previous lesson.
+The planner, writer, and reviewer receive the original request, previous lesson, and selected passage comments.
 The reviewer checks requested changes alongside evidence and instructional quality.
 
 ## Equation rendering and validation
@@ -74,12 +85,22 @@ These observations do not establish demonstrated mastery.
 
 Each guide records the harness version, model, and profile version.
 Feedback updates future plans without rewriting saved guides.
+Passage comments identify an immutable guide, section, block, and exact quotation.
+The API rejects missing, changed, or ambiguous anchors.
+The job snapshots selected comments before generation.
+The adaptation agent infers bounded strategies from comments marked for future teaching.
+The planner and writer receive compiled teaching skills for relevant topics.
+The reviewer checks every selected comment, including preservation requests.
+Successful publication commits inferred strategies through an optimistic profile update.
+Concurrent profile edits prevent older jobs from replacing newer preferences.
+Readers can remove individual strategies or reset their profile.
+The [adaptation guide](adaptation.md) describes the complete feedback loop.
 Profile updates use optimistic concurrency checks.
 Feedback submissions use idempotency keys to prevent repeated application.
 
 ## Storage and identity
 
-- D1 stores device sessions, profiles, jobs, feedback, guides, and completed stage artifacts.
+- D1 stores device sessions, profiles, jobs, feedback, passage comments, guides, and completed stage artifacts.
 - The storage interface permits a later R2 implementation.
 - The API hashes session tokens before storage.
 - HttpOnly cookies identify anonymous device sessions.
@@ -106,3 +127,20 @@ Providers without reasoning settings require removing both effort variables.
 Providers without Responses support require setting `OPENAI_USE_RESPONSES_API=false`.
 Every provider must pass tool-calling and structured-output checks before use.
 Endpoint compatibility alone does not establish teaching quality.
+
+## PDF export
+
+The web reader opens the browser’s print dialog for Save as PDF.
+The export includes expanded explanations, diagrams, equations, and source references.
+The export waits for fonts and any images before opening that dialog.
+The print layout hides navigation, comments, and feedback controls.
+The export restores the reader’s expanded sections after printing.
+
+## Runtime capabilities
+
+The runtime reports tools through a shared capability manifest.
+Every agent receives the same manifest.
+The current runtime supports scholarly research, equations, process diagrams, and comparison tables.
+The runtime does not expose image generation or interactive simulations.
+A provider’s separate image API does not automatically add those tools.
+The writer must use supported representations and disclose unavailable capabilities.

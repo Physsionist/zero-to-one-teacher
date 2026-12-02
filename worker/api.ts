@@ -1,5 +1,7 @@
 import { z } from 'zod';
-import { CreateGuideSchema, FeedbackSchema, ProfileUpdateSchema, initialProfile, type GuideSummary } from '../shared/schema';
+import { CommentSchema, CreateCommentSchema, CreateGuideSchema, FeedbackSchema, ProfileUpdateSchema, initialProfile, type Comment, type GuideSummary } from '../shared/schema';
+import { assertCommentAnchor } from '../shared/review';
+import { getCapabilities } from '../shared/capabilities';
 import { applyFeedback } from '../core/adaptation';
 import { samples, getSample } from '../core/sample';
 import { HttpError, one, publicJob, readGuide, readProfile, type JobRow, type Services } from './services';
@@ -71,7 +73,7 @@ export async function handleAPI(request: Request, services: Services): Promise<R
     if (url.pathname === '/api/bootstrap' && request.method === 'GET') {
       const guides = await services.db.query<GuideSummary>({ sql: 'SELECT id, title, subtitle, minutes, created_at AS createdAt, mode FROM guides WHERE profile_id = ? ORDER BY created_at DESC LIMIT 100', params: [user.profileId] });
       return respond({ profile: await readProfile(services, user.profileId), guides: guides.rows,
-        liveAvailable: Boolean(services.config.apiKey && services.config.accessCode), unlocked: user.unlocked, samples });
+        liveAvailable: getCapabilities(services.config).liveGeneration, capabilities: getCapabilities(services.config), unlocked: user.unlocked, samples });
     }
     if (url.pathname === '/api/unlock' && request.method === 'POST') {
       await spendQuota(services, `unlock:global:${now().slice(0, 13)}`, 100);
@@ -93,16 +95,80 @@ export async function handleAPI(request: Request, services: Services): Promise<R
       }
       throw new HttpError(409, 'Your profile changed during this update. Try saving again.');
     }
+    const skillMatch = url.pathname.match(/^\/api\/profile\/skills\/([a-zA-Z0-9-]+)$/);
+    if (skillMatch && request.method === 'GET') {
+      const profile = await readProfile(services, user.profileId);
+      const skill = profile.teachingSkills?.find(skill => skill.id === skillMatch[1]);
+      if (!skill) throw new HttpError(404, 'Teaching strategy not found.');
+      return respond({ skill });
+    }
+    if (skillMatch && request.method === 'DELETE') {
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const previous = await readProfile(services, user.profileId);
+        const skills = previous.teachingSkills ?? [];
+        if (!skills.some(skill => skill.id === skillMatch[1])) throw new HttpError(404, 'Teaching strategy not found.');
+        const next = { ...previous, version: previous.version + 1, teachingSkills: skills.filter(skill => skill.id !== skillMatch[1]) };
+        const result = await services.db.query({ sql: "UPDATE profiles SET body = ?, updated_at = ? WHERE id = ? AND json_extract(body, '$.version') = ?", params: [JSON.stringify(next), now(), user.profileId, previous.version] });
+        if (result.changes) return respond({ profile: next });
+      }
+      throw new HttpError(409, 'Your profile changed during this update. Try again.');
+    }
+    const commentsMatch = url.pathname.match(/^\/api\/guides\/([a-zA-Z0-9-]+)\/comments(?:\/([a-zA-Z0-9-]+))?$/);
+    if (commentsMatch) {
+      const guide = await readGuide(services, user.profileId, commentsMatch[1]);
+      if (!commentsMatch[2] && request.method === 'GET') {
+        const result = await services.db.query<{ body: string }>({ sql: 'SELECT body FROM comments WHERE profile_id = ? AND guide_id = ? ORDER BY created_at, id LIMIT 100', params: [user.profileId, guide.id] });
+        return respond({ comments: result.rows.map(row => CommentSchema.parse(JSON.parse(row.body))) });
+      }
+      if (!commentsMatch[2] && request.method === 'POST') {
+        const input = CreateCommentSchema.parse(await body(request));
+        try { assertCommentAnchor(guide, input.anchor); }
+        catch (error) { throw new HttpError(400, error instanceof Error ? error.message : 'Select a passage from this guide.'); }
+        const serialized = JSON.stringify(input);
+        const comment = CommentSchema.parse({ ...input, id: crypto.randomUUID(), guideId: guide.id, createdAt: now() });
+        const result = await services.db.query({ sql: `INSERT OR IGNORE INTO comments (id, profile_id, guide_id, idempotency_key, request, body, created_at)
+          SELECT ?, ?, ?, ?, ?, ?, ? WHERE (SELECT count(*) FROM comments WHERE profile_id = ? AND guide_id = ?) < 100`,
+          params: [comment.id, user.profileId, guide.id, input.idempotencyKey, serialized, JSON.stringify(comment), comment.createdAt, user.profileId, guide.id] });
+        const stored = await one<{ request: string; body: string }>(services, 'SELECT request, body FROM comments WHERE profile_id = ? AND guide_id = ? AND idempotency_key = ?', [user.profileId, guide.id, input.idempotencyKey]);
+        if (!stored) throw new HttpError(429, 'This guide has reached its limit of 100 comments. Remove a comment first.');
+        if (stored.request !== serialized) throw new HttpError(409, 'This request key already saved a different comment. Use a new key.');
+        return respond({ comment: CommentSchema.parse(JSON.parse(stored.body)), created: Boolean(result.changes) }, result.changes ? 201 : 200);
+      }
+      if (commentsMatch[2] && request.method === 'DELETE') {
+        const result = await services.db.query({ sql: 'DELETE FROM comments WHERE id = ? AND profile_id = ? AND guide_id = ?', params: [commentsMatch[2], user.profileId, guide.id] });
+        if (!result.changes) throw new HttpError(404, 'Comment not found.');
+        return respond({ deleted: true });
+      }
+    }
     if (url.pathname === '/api/guides' && request.method === 'POST') {
       const input = CreateGuideSchema.parse(await body(request));
-      if (input.mode === 'sample' && (input.parentGuideId || input.instruction)) {
+      if (input.mode === 'sample' && (input.parentGuideId || input.instruction || input.commentIds?.length)) {
         throw new HttpError(400, 'Sample lessons are fixed. Choose live generation to refine a primer.');
       }
-      if (input.parentGuideId) await readGuide(services, user.profileId, input.parentGuideId);
+      const parentGuide = input.parentGuideId ? await readGuide(services, user.profileId, input.parentGuideId) : undefined;
+      const comments: Comment[] = [];
+      for (const commentId of input.commentIds ?? []) {
+        const stored = await one<{ body: string }>(services, 'SELECT body FROM comments WHERE id = ? AND profile_id = ? AND guide_id = ?', [commentId, user.profileId, parentGuide!.id]);
+        if (!stored) throw new HttpError(400, 'A selected comment is unavailable. Reload the guide and select comments again.');
+        const comment = CommentSchema.parse(JSON.parse(stored.body));
+        try { assertCommentAnchor(parentGuide!, comment.anchor); }
+        catch { throw new HttpError(400, 'A selected comment no longer matches this guide.'); }
+        comments.push(comment);
+      }
+      if (comments.length) {
+        const actionable = comments.filter(comment => ['change', 'question'].includes(comment.kind));
+        if (!actionable.length && !comments.some(comment => comment.remember) && !input.instruction) throw new HttpError(400, 'Select a question, change request, or comment to remember, or add a separate revision instruction.');
+        // The snapshot remains authoritative. A bounded summary also supports deterministic request checks.
+        const explicit = input.instruction ?? '';
+        const summary = actionable.length ? actionable.map(comment => `${comment.kind}: ${comment.text}`).join('\n')
+          : `Preserve the useful explanation identified by these selected comments. Do not make unrelated changes.\n${comments.map(comment => `${comment.kind}: ${comment.text}`).join('\n')}`;
+        const prefix = explicit ? `${explicit}\n` : '';
+        input.instruction = (prefix + summary.slice(0, Math.max(0, 1000 - prefix.length))).trim();
+      }
       const profile = await readProfile(services, user.profileId);
       if (input.mode === 'sample' && !getSample(input.query, profile)) throw new HttpError(400, 'Choose an available sample lesson. Custom topics require live generation.');
       if (input.mode === 'live') {
-        if (!services.config.apiKey || !services.config.accessCode) throw new HttpError(503, 'Live generation is not configured. You can explore a sample lesson.');
+        if (!getCapabilities(services.config).liveGeneration) throw new HttpError(503, 'Live generation is not configured. You can explore a sample lesson.');
         if (!user.unlocked) throw new HttpError(403, 'Enter the preview access code to generate a personal guide.');
         const active = await one<{ count: number }>(services, "SELECT count(*) AS count FROM jobs WHERE profile_id = ? AND status NOT IN ('ready', 'failed', 'cancelled')", [user.profileId]);
         if ((active?.count ?? 0) >= 2) throw new HttpError(429, 'Two guides are already being prepared. Please wait for one to finish.');
@@ -110,10 +176,10 @@ export async function handleAPI(request: Request, services: Services): Promise<R
         await spendQuota(services, `live:${user.profileId}:${now().slice(0, 10)}`, services.config.dailyLiveLimit);
       } else await spendQuota(services, `sample:${user.profileId}:${now().slice(0, 10)}`, 50);
       const id = crypto.randomUUID(); const time = now();
-      const admitted = await services.db.query({ sql: `INSERT INTO jobs (id, profile_id, input, profile_snapshot, status, message, created_at, updated_at)
-        SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE ? = 'sample' OR
+      const admitted = await services.db.query({ sql: `INSERT INTO jobs (id, profile_id, input, profile_snapshot, comments_snapshot, status, message, created_at, updated_at)
+        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ? = 'sample' OR
         (SELECT count(*) FROM jobs WHERE profile_id = ? AND status NOT IN ('ready', 'failed', 'cancelled')) < 2`,
-        params: [id, user.profileId, JSON.stringify(input), JSON.stringify(profile), 'queued', 'Your guide is queued.', time, time, input.mode, user.profileId] });
+        params: [id, user.profileId, JSON.stringify(input), JSON.stringify(profile), JSON.stringify(comments), 'queued', 'Your guide is queued.', time, time, input.mode, user.profileId] });
       if (!admitted.changes) throw new HttpError(429, 'Two guides are already being prepared. Please wait for one to finish.');
       try { await services.enqueue(id); }
       catch { await services.db.query({ sql: "UPDATE jobs SET status = 'failed', message = ?, error = ? WHERE id = ?", params: ['The guide could not start.', 'Please try again.', id] }); throw new HttpError(503, 'The guide could not start. Please try again.'); }

@@ -47,12 +47,14 @@ export async function checkMathRendering(browser, base) {
       profile: { version: 1, background: 'Synthetic reader', goals: '', presentation: 'balanced', detail: 'balanced', memories: [] },
       guides: [{ id: activeGuide.id, title: activeGuide.title, subtitle: activeGuide.subtitle, minutes: activeGuide.minutes, createdAt: activeGuide.createdAt, mode: activeGuide.mode }],
       liveAvailable: true, unlocked: true, samples: [],
+      capabilities: { model: 'synthetic-browser-fixture', liveGeneration: true, research: true, diagrams: true, equations: true, imageGeneration: false, limitations: [] },
     };
     else if (path === '/api/guides' && request.method() === 'POST') {
       refinement = request.postDataJSON();
       activeGuide = { ...activeGuide, id: 'synthetic-refined-guide' };
       data = { jobId: 'synthetic-refinement' };
     } else if (path === '/api/jobs/synthetic-refinement') data = { id: 'synthetic-refinement', status: 'ready', guideId: 'synthetic-refined-guide', message: 'Ready', createdAt: guide.createdAt, updatedAt: guide.createdAt };
+    else if (path.endsWith('/comments')) data = { comments: [] };
     else if (path.startsWith('/api/guides/')) data = activeGuide;
     else throw new Error(`Unexpected math fixture request: ${request.method()} ${path}`);
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(data) });
@@ -89,6 +91,28 @@ export async function checkMathRendering(browser, base) {
     await page.evaluate(() => window.scrollTo(0, 0));
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'Math must not widen the mobile page.');
     await page.screenshot({ path: '.cache/math-mobile.png', fullPage: true });
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.evaluate(() => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 480; canvas.height = 120;
+      const drawing = canvas.getContext('2d');
+      drawing.fillStyle = '#edf3e6'; drawing.fillRect(0, 0, 480, 120);
+      drawing.fillStyle = '#23351c'; drawing.font = '20px sans-serif'; drawing.fillText('Synthetic PDF image fixture', 24, 67);
+      const image = document.createElement('img');
+      image.src = canvas.toDataURL('image/png'); image.alt = 'Synthetic PDF image fixture';
+      image.width = 480; image.height = 120;
+      document.querySelector('.next-steps').append(image);
+      window.print = () => window.dispatchEvent(new Event('beforeprint'));
+    });
+    await page.getByRole('button', { name: 'Export PDF', exact: true }).click();
+    await page.waitForFunction(() => document.body.hasAttribute('data-primer-print-active'));
+    await page.emulateMedia({ media: 'print' });
+    assert.equal(await page.getByRole('img', { name: 'Synthetic PDF image fixture' }).isVisible(), true);
+    await page.screenshot({ path: '.cache/math-image-print.png', fullPage: true });
+    const mathPdf = await page.pdf({ path: '.cache/synthetic-math-image-export.pdf', format: 'A4', printBackground: true, preferCSSPageSize: true });
+    assert.ok(mathPdf.includes(Buffer.from('/Subtype /Image')), 'PDF export must retain the primer image.');
+    await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+    await page.emulateMedia({ media: null });
     await page.getByPlaceholder('Help me understand…').fill('Please render the mathematical equations in LaTeX.');
     await page.getByRole('button', { name: 'Refine primer', exact: true }).click();
     await page.locator('.guide-title .katex').waitFor();
@@ -103,6 +127,6 @@ export async function checkMathRendering(browser, base) {
     assert.ok(await page.locator('.guide-title .katex').count(), 'One invalid equation must not break the reader.');
     assert.deepEqual(errors, []);
     assert.deepEqual(failedAssets, []);
-    return { equations: renderedCount, checks: ['inline and display math', 'MathML', 'equation fonts', 'all lesson blocks', 'currency and escaped HTML', 'mobile math layout', 'refinement request', 'invalid saved-math fallback'] };
+    return { equations: renderedCount, checks: ['inline and display math', 'MathML', 'equation fonts', 'all lesson blocks', 'currency and escaped HTML', 'mobile math layout', 'PDF retains equations and image', 'refinement request', 'invalid saved-math fallback'] };
   } finally { await context.close(); }
 }
