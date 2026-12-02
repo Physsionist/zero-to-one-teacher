@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CommentSchema, CreateCommentSchema, CreateGuideSchema, initialProfile, ProfileSchema, type Comment, type Guide, type TeachingSkill } from '../shared/schema';
+import { CommentAnchorSchema, CommentSchema, CreateCommentSchema, CreateGuideSchema, initialProfile, ProfileSchema, type Comment, type Guide, type TeachingSkill } from '../shared/schema';
 import { getCapabilities } from '../shared/capabilities';
-import { assertCommentAnchor, blockText } from '../shared/review';
+import { assertCommentAnchor, blockText, getReviewTargets, getReviewTargetText, normalizeAnchorText } from '../shared/review';
 import { mergeTeachingSkills, teachingSkillsForTopic } from './adaptation';
 import { selectedSkills } from './skills';
 import { getSample } from './sample';
@@ -61,6 +61,74 @@ describe('anchored learner comments', () => {
     expect(CreateCommentSchema.safeParse({ ...stored, text: 'x'.repeat(1201), idempotencyKey: 'synthetic-key' }).success).toBe(false);
     expect(CreateGuideSchema.safeParse({ query: 'LLM inference', commentIds: [stored.id] }).success).toBe(false);
     expect(CreateGuideSchema.safeParse({ query: 'LLM inference', parentGuideId: guide.id, commentIds: [stored.id, stored.id] }).success).toBe(false);
+  });
+
+  it('registers article fields, tables, diagrams, and optional explanations in canonical reading order', () => {
+    const guide = getSample('LLM inference', initialProfile())!;
+    const targets = getReviewTargets(guide);
+    expect(targets.slice(0, 3).map(target => target.id)).toEqual(['title', 'subtitle', 'objectives.0']);
+    expect(targets.at(-1)?.id).toBe(`nextSteps.${guide.nextSteps.length - 1}`);
+    expect(targets.map(target => target.id)).toContain('sections.mechanism.title');
+    expect(targets.map(target => target.id)).toContain('sections.mechanism.purpose');
+    for (const suffix of ['.columns.0', '.rows.0.1', '.steps.0.title', '.steps.0.text', '.answer', '.explanation']) {
+      expect(targets.some(target => target.id.endsWith(suffix))).toBe(true);
+    }
+    const deepDiveSection = guide.sections.find(section => section.blocks.some(block => block.type === 'deep_dive'))!;
+    const deepDiveIndex = deepDiveSection.blocks.findIndex(block => block.type === 'deep_dive');
+    expect(targets.map(target => target.id)).toContain(`sections.${deepDiveSection.id}.blocks.${deepDiveIndex}.text`);
+    expect(targets.some(target => /source|provenance|query|createdAt/.test(target.id))).toBe(false);
+    expect(targets.some(target => target.id === 'primer')).toBe(false);
+    expect(getReviewTargetText(guide, 'primer')).toContain(normalizeAnchorText(guide.title));
+  });
+
+  it('anchors titles, objectives, section headings, and specific table cells without requiring a block', () => {
+    const guide = getSample('LLM inference', initialProfile())!;
+    const targets = getReviewTargets(guide);
+    const table = targets.find(target => target.id.endsWith('.rows.0.1'))!;
+    for (const targetId of ['title', 'subtitle', 'objectives.0', 'prerequisites.0', 'adaptation', 'sections.mechanism.title', table.id]) {
+      const text = getReviewTargetText(guide, targetId);
+      expect(() => assertCommentAnchor(guide, { targetId, quote: text })).not.toThrow();
+    }
+    expect(() => assertCommentAnchor(guide, { targetId: 'provenance.model', quote: guide.provenance.model })).toThrow('no longer exists');
+    expect(() => assertCommentAnchor(guide, { targetId: 'sections.mechanism.blocks.0.missing', quote })).toThrow('no longer exists');
+  });
+
+  it('validates cross-field spans and disambiguates repeated text with exact normalized offsets', () => {
+    const guide = getSample('LLM inference', initialProfile())!;
+    guide.title = 'Repeated words repeated words';
+    guide.subtitle = 'A synthetic subtitle for range validation.';
+    expect(() => assertCommentAnchor(guide, { targetId: 'title', quote: 'words' })).toThrow('ambiguous');
+    expect(() => assertCommentAnchor(guide, { targetId: 'title', quote: 'words', startOffset: 24, endOffset: 29 })).not.toThrow();
+    expect(() => assertCommentAnchor(guide, { targetId: 'title', quote: 'words', startOffset: 23, endOffset: 28 })).toThrow('offsets');
+    const first = normalizeAnchorText(guide.title);
+    const quote = `${first.slice(-5)} ${guide.subtitle.slice(0, 11)}`;
+    const startOffset = first.length - 5;
+    expect(() => assertCommentAnchor(guide, { targetId: 'title', endTargetId: 'subtitle', quote, startOffset, endOffset: startOffset + quote.length })).not.toThrow();
+    expect(() => assertCommentAnchor(guide, { targetId: 'subtitle', endTargetId: 'title', quote })).toThrow('reading order');
+    expect(() => assertCommentAnchor(guide, { targetId: 'title', endTargetId: 'subtitle', quote: 'Repeated' })).toThrow('endpoint');
+    guide.title = 'A revised title';
+    expect(() => assertCommentAnchor(guide, { targetId: 'title', quote: 'words', startOffset: 24, endOffset: 29 })).toThrow('offsets');
+  });
+
+  it('rejects mixed, partial, oversized, or ambiguous target contracts while retaining legacy comments', () => {
+    const guide = getSample('LLM inference', initialProfile())!;
+    expect(CommentAnchorSchema.safeParse({ targetId: 'title', sectionId: 'mechanism', blockIndex: 0, quote: guide.title }).success).toBe(false);
+    expect(CommentAnchorSchema.safeParse({ targetId: 'title', startOffset: 0, quote: guide.title }).success).toBe(false);
+    expect(CommentAnchorSchema.safeParse({ sectionId: 'mechanism', quote }).success).toBe(false);
+    expect(CommentAnchorSchema.safeParse({ targetId: 'title', startOffset: 4, endOffset: 4, quote: 'x' }).success).toBe(false);
+    expect(() => assertCommentAnchor(guide, comment(guide).anchor)).not.toThrow();
+    guide.title = 'x'.repeat(12001);
+    expect(() => assertCommentAnchor(guide, { targetId: 'title', quote: 'x', startOffset: 0, endOffset: 1 })).toThrow('text limit');
+    guide.objectives = Array.from({ length: 41 }, (_, index) => `Objective ${index}`);
+    expect(() => assertCommentAnchor(guide, { targetId: 'objectives.0', endTargetId: 'objectives.40', quote: 'Objective 0' })).toThrow('too many');
+  });
+
+  it('supports whole-primer scope without registering a nested article target', () => {
+    const guide = getSample('LLM inference', initialProfile())!;
+    const title = normalizeAnchorText(guide.title);
+    expect(() => assertCommentAnchor(guide, { targetId: 'primer', quote: title, startOffset: 0, endOffset: title.length })).not.toThrow();
+    expect(() => assertCommentAnchor(guide, { targetId: 'primer', endTargetId: 'subtitle', quote: title })).toThrow('cannot include an end target');
+    expect(getReviewTargetText(guide, 'primer')).toBe(normalizeAnchorText(getReviewTargets(guide).map(target => target.text).join(' ')));
   });
 });
 
@@ -153,6 +221,34 @@ describe('runtime capabilities and comment review', () => {
     expect(requests).toHaveLength(2);
     expect(requests[1].input.find((item: any) => item.type === 'function_call_output').output).toContain('commentChecks');
     expect(task(requests[0], '{"lessonToReview"').selectedComments[0]).toMatchObject({ kind: 'preserve', anchor: preserved.anchor });
+  });
+
+  it('reviews a changed title at its precise article target through the actual specialist loop', async () => {
+    const { review } = await import('./pipeline');
+    const original = getSample('LLM inference', initialProfile())!;
+    const revised = structuredClone(original);
+    revised.title = 'How does an LLM turn text into a generated answer?';
+    const requested = comment(original, { anchor: { targetId: 'title', quote: original.title }, text: 'Rewrite this title as a question.' });
+    const request = CreateGuideSchema.parse({ query: original.query, parentGuideId: original.id, commentIds: [requested.id], instruction: requested.text });
+    const requests: Record<string, any>[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url: unknown, init: RequestInit) => {
+      requests.push(JSON.parse(String(init.body)));
+      const location = requests.length === 1 ? { sectionId: 'mechanism', passage: quote } : { targetId: 'title', passage: revised.title };
+      return submission({ passed: true, issues: [], requestChecks: [{ requestedChange: requested.text, satisfied: true, ...location,
+        explanation: 'The revised title asks a concrete question about the inference mechanism.' }],
+        commentChecks: [{ commentId: requested.id, satisfied: true, ...location,
+          explanation: 'The requested question now appears in the revised title itself.' }],
+      }, requests.length);
+    }));
+    const verdict = await review(revised, config, { request, parentGuide: original, comments: [requested] });
+    expect(verdict.passed).toBe(true);
+    expect(requests).toHaveLength(2);
+    expect(requests[1].input.find((item: any) => item.type === 'function_call_output').output).toContain('revised target title');
+    const payload = task(requests[0], '{"lessonToReview"');
+    expect(payload.selectedComments[0].anchor).toEqual(requested.anchor);
+    expect(payload.reviewTargetIds).toContain('title');
+    expect(payload.reviewTargetIds).toContain('objectives.0');
+    expect(payload.anchorInstructions).toContain('never force them into an unrelated section');
   });
 
   it('delivers learned templates and anchored comments to the actual writer and reviews an honest image alternative', async () => {

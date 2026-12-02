@@ -83,6 +83,17 @@ export async function checkMathRendering(browser, base) {
     });
     assert.equal(fontLoaded, true, 'The equation font must load with its stylesheet.');
     assert.equal(await page.locator('.next-steps .math-inline').evaluate(element => getComputedStyle(element).display), 'inline-block', 'Inline equations must not inherit list icon styles.');
+    await page.evaluate(() => {
+      const field = document.querySelector('[data-review-target="title"]');
+      const equation = field.querySelector('[data-review-math]');
+      const range = document.createRange(); range.selectNodeContents(equation);
+      const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range);
+      equation.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+    });
+    await page.getByLabel('Your comment', { exact: true }).waitFor();
+    assert.equal(await page.locator('.review-composer > blockquote').innerText(), guide.title, 'Equation comments preserve canonical source rather than duplicated KaTeX layers.');
+    await page.getByText('Your comment includes the complete source field around the equation or formatted text.').waitFor();
+    await page.getByRole('button', { name: 'Cancel comment', exact: true }).click();
     await mkdir('.cache', { recursive: true });
     await page.locator('.callout').screenshot({ path: '.cache/math-example.png' });
     await page.evaluate(() => window.scrollTo(0, 0));
@@ -127,6 +138,6 @@ export async function checkMathRendering(browser, base) {
     assert.ok(await page.locator('.guide-title .katex').count(), 'One invalid equation must not break the reader.');
     assert.deepEqual(errors, []);
     assert.deepEqual(failedAssets, []);
-    return { equations: renderedCount, checks: ['inline and display math', 'MathML', 'equation fonts', 'all lesson blocks', 'currency and escaped HTML', 'mobile math layout', 'PDF retains equations and image', 'refinement request', 'invalid saved-math fallback'] };
+    return { equations: renderedCount, checks: ['equation selection uses canonical source', 'inline and display math', 'MathML', 'equation fonts', 'all lesson blocks', 'currency and escaped HTML', 'mobile math layout', 'PDF retains equations and image', 'refinement request', 'invalid saved-math fallback'] };
   } finally { await context.close(); }
 }

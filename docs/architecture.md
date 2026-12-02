@@ -85,7 +85,10 @@ These observations do not establish demonstrated mastery.
 
 Each guide records the harness version, model, and profile version.
 Feedback updates future plans without rewriting saved guides.
-Passage comments identify an immutable guide, section, block, and exact quotation.
+Comments identify an immutable guide, source targets, and an exact quotation.
+Source targets include titles, headings, objectives, paragraphs, and diagram fields.
+Selections can span targets with exact normalized text offsets.
+The API also accepts previously saved section and block anchors.
 The API rejects missing, changed, or ambiguous anchors.
 The job snapshots selected comments before generation.
 The adaptation agent infers bounded strategies from comments marked for future teaching.

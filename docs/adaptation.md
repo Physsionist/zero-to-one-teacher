@@ -7,17 +7,23 @@ The project has not yet measured that outcome in a human comparison study.
 ## Use passage comments
 
 1. Open a primer in the web client.
-2. Select prose within one passage, or use that passage’s Comment button.
-3. Choose a question, change request, praise, or preservation instruction.
-4. Describe the change or explanation you need.
-5. Choose whether the teacher should remember this feedback.
-6. Save the comment.
-7. Select up to twelve comments.
-8. Select Update primer from comments.
+2. Highlight text, a heading, or diagram labels in the primer.
+3. Add your comment in the review panel.
+4. Choose a question, change request, praise, or preservation instruction.
+5. Describe the change or explanation you need.
+6. Choose whether the teacher should remember this feedback.
+7. Save the comment.
+8. Select up to twelve comments.
+9. Select Apply selected comments.
 
 Comment storage makes no model calls.
 Revisions require configured live generation, an access code, and available quota.
 The teacher creates a new primer and keeps the original.
+The review panel opens automatically after a selection.
+Selections can span headings, paragraphs, objectives, and other teaching content.
+The reader can also comment on the whole primer.
+The reader can return to a saved comment’s highlighted source.
+The mobile review panel preserves the reader’s position.
 The reviewer checks selected comments against the revised primer.
 Questions and change requests guide revisions.
 Praise and preservation identify explanations the revision should retain.

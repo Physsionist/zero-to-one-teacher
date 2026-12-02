@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { blockText } from '../shared/review';
+import { blockText, normalizeAnchorText } from '../shared/review';
 import type { Comment, TeachingSkill } from '../shared/schema';
 import { testServices } from './test-services';
 
@@ -18,6 +18,56 @@ async function fixture() {
 }
 
 describe('private anchored comments', () => {
+  it.each(['title', 'section heading', 'objective', 'cross-element selection'] as const)('saves an article-wide %s anchor with private ownership and stable retries', async target => {
+    const context = await fixture(); const path = `/api/guides/${context.guide.id}/comments`;
+    const span = normalizeAnchorText(`${context.guide.title} ${context.guide.subtitle}`);
+    const quote = span.slice(Math.max(0, normalizeAnchorText(context.guide.title).length - 16), normalizeAnchorText(context.guide.title).length + 32).trim();
+    const startOffset = span.indexOf(quote);
+    const endOffset = startOffset + quote.length;
+    const anchors = {
+      title: { targetId: 'title', quote: normalizeAnchorText(context.guide.title) },
+      'section heading': { targetId: `sections.${context.guide.sections[0].id}.title`, quote: normalizeAnchorText(context.guide.sections[0].title) },
+      objective: { targetId: 'objectives.0', quote: normalizeAnchorText(context.guide.objectives[0]) },
+      'cross-element selection': { targetId: 'title', endTargetId: 'subtitle', quote, startOffset, endOffset },
+    };
+    const input = { ...context.input, anchor: anchors[target] };
+    expect((await context.second(path, 'POST', input)).status).toBe(404);
+    const created = await context.first(path, 'POST', input);
+    expect(created.status).toBe(201); expect(created.value.comment.anchor).toEqual(input.anchor);
+    const repeated = await context.first(path, 'POST', input);
+    expect(repeated.status).toBe(200); expect(repeated.value.comment).toEqual(created.value.comment);
+    expect((await context.first(path)).value.comments).toEqual([created.value.comment]);
+    expect((await context.first(path, 'POST', { ...input, text: 'Changed intent with the same request key.' })).status).toBe(409);
+    expect((await context.second(`${path}/${created.value.comment.id}`, 'DELETE')).status).toBe(404);
+  });
+
+  it('rejects unknown targets, reversed selections, mismatched offsets, and mixed legacy anchors', async () => {
+    const context = await fixture(); const path = `/api/guides/${context.guide.id}/comments`;
+    const title = normalizeAnchorText(context.guide.title);
+    const invalidAnchors = [
+      { targetId: 'provenance.model', quote: context.guide.provenance.model },
+      { targetId: 'sections.missing.title', quote: title },
+      { targetId: 'subtitle', endTargetId: 'title', quote: title },
+      { targetId: 'title', quote: title, startOffset: 1, endOffset: title.length },
+      { targetId: 'title', quote: title, startOffset: 0, endOffset: title.length + 1 },
+      { targetId: 'title', quote: title, startOffset: 0 },
+      { targetId: 'title', ...context.input.anchor },
+    ];
+    for (const anchor of invalidAnchors) expect((await context.first(path, 'POST', { ...context.input, anchor })).status).toBe(400);
+    expect((await context.first(path)).value.comments).toEqual([]);
+  });
+
+  it('uses offsets to distinguish repeated visible text without widening the saved selection', async () => {
+    const context = await fixture();
+    const repeatedGuide = context.own(context.profileId, { ...context.guide, title: 'Learning through examples, then learning through examples.' });
+    const path = `/api/guides/${repeatedGuide.id}/comments`;
+    const quote = 'through examples'; const startOffset = repeatedGuide.title.lastIndexOf(quote);
+    expect((await context.first(path, 'POST', { ...context.input, anchor: { targetId: 'title', quote } })).status).toBe(400);
+    const anchor = { targetId: 'title', quote, startOffset, endOffset: startOffset + quote.length };
+    const created = await context.first(path, 'POST', { ...context.input, anchor });
+    expect(created.status).toBe(201); expect(created.value.comment.anchor).toEqual(anchor);
+  });
+
   it('checks guide ownership, anchors, and conflicting idempotent retries', async () => {
     const context = await fixture(); const path = `/api/guides/${context.guide.id}/comments`;
     expect((await context.second(path)).status).toBe(404);
@@ -48,9 +98,20 @@ describe('private anchored comments', () => {
 
   it('snapshots selected owned comments and derives refinement instructions from their actual text', async () => {
     const context = await fixture(); const path = `/api/guides/${context.guide.id}/comments`;
-    const comment = (await context.first(path, 'POST', context.input)).value.comment as Comment;
+    const legacy = { ...context.input, id: crypto.randomUUID(), guideId: context.guide.id, createdAt: new Date().toISOString() };
+    const { idempotencyKey: _requestKey, ...savedLegacy } = legacy;
+    context.sqlite.prepare('INSERT INTO comments (id,profile_id,guide_id,idempotency_key,request,body,created_at) VALUES (?,?,?,?,?,?,?)')
+      .run(savedLegacy.id, context.profileId, context.guide.id, context.input.idempotencyKey, JSON.stringify(context.input), JSON.stringify(savedLegacy), savedLegacy.createdAt);
+    const legacyRetry = await context.first(path, 'POST', context.input);
+    expect(legacyRetry.status).toBe(200); expect(legacyRetry.value.comment).toEqual(savedLegacy);
+    expect((await context.first(path, 'POST', { ...context.input, anchor: { targetId: 'title', quote: normalizeAnchorText(context.guide.title) } })).status).toBe(409);
+    const span = normalizeAnchorText(`${context.guide.title} ${context.guide.subtitle}`);
+    const quote = span.slice(0, 120).trim();
+    const anchor = { targetId: 'title', endTargetId: 'subtitle', quote, startOffset: 0, endOffset: quote.length };
+    const comment = (await context.first(path, 'POST', { ...context.input, idempotencyKey: 'document-selection-refinement', anchor })).value.comment as Comment;
+    expect((await context.first(path)).value.comments).toContainEqual(savedLegacy);
     await context.first('/api/unlock', 'POST', { code: context.services.config.accessCode });
-    const refinement = { query: context.guide.query, mode: 'live', parentGuideId: context.guide.id, commentIds: [comment.id] };
+    const refinement = { query: context.guide.query, mode: 'live', parentGuideId: context.guide.id, commentIds: [comment.id, savedLegacy.id] };
     expect((await context.first('/api/guides', 'POST', { ...refinement, parentGuideId: undefined })).status).toBe(400);
     expect((await context.first('/api/guides', 'POST', { ...refinement, commentIds: [comment.id, comment.id] })).status).toBe(400);
     expect((await context.first('/api/guides', 'POST', { ...refinement, commentIds: ['missing-comment'] })).status).toBe(400);
@@ -58,8 +119,9 @@ describe('private anchored comments', () => {
     const created = await context.first('/api/guides', 'POST', refinement);
     expect(created.status).toBe(202);
     await context.first(`${path}/${comment.id}`, 'DELETE');
+    await context.first(`${path}/${savedLegacy.id}`, 'DELETE');
     const job = context.sqlite.prepare('SELECT input, comments_snapshot FROM jobs WHERE id = ?').get(created.value.jobId)!;
-    expect(JSON.parse(String(job.comments_snapshot))).toEqual([comment]);
+    expect(JSON.parse(String(job.comments_snapshot))).toEqual([comment, savedLegacy]);
     expect(JSON.parse(String(job.input)).instruction).toContain(context.input.text);
     expect(JSON.parse(String(job.input)).instruction.length).toBeLessThanOrEqual(1000);
     expect((await context.first(path)).value.comments).toEqual([]);

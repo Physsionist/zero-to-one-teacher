@@ -10,7 +10,7 @@ Live generation requires the preview owner's access code.
 
 - Generate primers through planning, research, writing, and review agents.
 - Explore explanations, comparison tables, process diagrams, and optional understanding checks.
-- Comment on passages, request revisions, and choose feedback to remember.
+- Highlight primer content, comment in the review panel, and choose feedback to remember.
 - Inspect or remove inferred teaching preferences in your profile.
 - Export primers through your browser’s Save as PDF option.
 - Use the web client or the [native iPhone client](apps/ios/README.md).

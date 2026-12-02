@@ -1,27 +1,28 @@
-import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
-import type { Block, Comment, CreateGuide, Guide } from '../shared/schema';
-import { blockText, normalizeAnchorText } from '../shared/review';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState, type RefObject } from 'react';
+import type { Comment, CreateGuide, Guide } from '../shared/schema';
+import { normalizeAnchorText } from '../shared/review';
 import { api } from './api';
+import { capturePrimerSelection, focusPrimerAnchor, highlightPrimerRange } from './primer-selection';
 import './primer-comments.css';
 
 type Anchor = Comment['anchor'];
-type Draft = { anchor: Anchor; text: string; kind: Comment['kind']; remember: boolean; idempotencyKey: string };
+type Draft = { anchor: Anchor; text: string; kind: Comment['kind']; remember: boolean; idempotencyKey: string; editingId?: string };
+const kindNames: Record<Comment['kind'], string> = { change: 'Request a change', question: 'Ask a question', praise: 'This helped', preserve: 'Keep this explanation' };
 interface CommentContext {
-  guide: Guide;
-  comments: Comment[];
-  draft: Draft | null;
-  busy: boolean;
-  open(anchor: Anchor): void;
+  guide: Guide; comments: Comment[]; selected: string[]; draft: Draft | null;
+  busy: boolean; loading: boolean; creating: boolean; liveAvailable: boolean; error: string; notice: string;
+  mobileOpen: boolean; narrow: boolean; focusVersion: number;
+  setMobileOpen(open: boolean): void;
   setDraft: React.Dispatch<React.SetStateAction<Draft | null>>;
-  save(): Promise<void>;
-  error: string;
+  toggle(id: string, checked: boolean): void;
+  save(): Promise<void>; remove(id: string): Promise<void>; revise(): Promise<void>;
+  focus(anchor: Anchor): void; edit(comment: Comment): void; cancel(): void; openWhole(): void; reload(): void;
 }
 const Context = createContext<CommentContext | null>(null);
-const normalize = normalizeAnchorText;
-const kindNames: Record<Comment['kind'], string> = { change: 'Request a change', question: 'Ask a question', praise: 'This helped', preserve: 'Keep this explanation' };
 
-export function PrimerComments({ guide, liveAvailable, creating, onRevise, children }: {
-  guide: Guide; liveAvailable: boolean; creating: boolean; onRevise(request: CreateGuide): Promise<void>; children: React.ReactNode;
+export function PrimerComments({ articleRef, guide, liveAvailable, creating, onRevise, children }: {
+  articleRef: RefObject<HTMLElement | null>; guide: Guide; liveAvailable: boolean; creating: boolean;
+  onRevise(request: CreateGuide): Promise<void>; children: React.ReactNode;
 }) {
   const [comments, setComments] = useState<Comment[]>([]);
   const [selected, setSelected] = useState<string[]>([]);
@@ -31,6 +32,23 @@ export function PrimerComments({ guide, liveAvailable, creating, onRevise, child
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [retry, setRetry] = useState(0);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [narrow, setNarrow] = useState(() => window.matchMedia('(max-width: 1000px)').matches);
+  const [focusVersion, setFocusVersion] = useState(0);
+  const current = useRef({ draft, busy });
+  current.current = { draft, busy };
+  const clearHighlight = useRef<(() => void) | null>(null);
+  const lastSelection = useRef('');
+  const markAnchor = useCallback((anchor: Anchor) => {
+    clearHighlight.current?.();
+    clearHighlight.current = articleRef.current ? focusPrimerAnchor(articleRef.current, guide, anchor) : null;
+  }, [articleRef, guide]);
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 1000px)');
+    const changed = () => setNarrow(media.matches);
+    media.addEventListener('change', changed);
+    return () => media.removeEventListener('change', changed);
+  }, []);
   useEffect(() => {
     let alive = true;
     setLoading(true); setError('');
@@ -41,92 +59,226 @@ export function PrimerComments({ guide, liveAvailable, creating, onRevise, child
     }).catch(cause => { if (alive) setError((cause as Error).message); }).finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
   }, [guide.id, retry]);
-  const open = (anchor: Anchor) => {
-    if (draft?.text.trim() && !window.confirm('Discard your unsaved comment?')) return;
+  useEffect(() => () => { clearHighlight.current?.(); }, [guide.id]);
+
+  const open = useCallback((anchor: Anchor, range?: Range, selectionNotice?: string) => {
+    if (current.current.busy) return;
+    setMobileOpen(true);
+    if (current.current.draft?.text.trim()) {
+      setNotice('Save or cancel your current comment before selecting another passage. Your draft is preserved.');
+      setFocusVersion(value => value + 1);
+      return;
+    }
     setDraft({ anchor, text: '', kind: 'change', remember: true, idempotencyKey: crypto.randomUUID() });
-    setError(''); setNotice('');
+    setError(''); setNotice(selectionNotice ?? '');
+    clearHighlight.current?.();
+    const article = articleRef.current;
+    if (article) {
+      const fallback = [...article.querySelectorAll<HTMLElement>('[data-review-target]')]
+        .filter(element => range?.intersectsNode(element));
+      clearHighlight.current = range ? highlightPrimerRange(article, range, fallback) : focusPrimerAnchor(article, guide, anchor);
+    }
+    setFocusVersion(value => value + 1);
+  }, [articleRef, guide]);
+
+  useEffect(() => {
+    let pointerDown = false;
+    let timer = 0;
+    const capture = () => {
+      timer = 0;
+      if (pointerDown || !articleRef.current) return;
+      const result = capturePrimerSelection(articleRef.current, guide, window.getSelection());
+      if (!result) return;
+      if ('error' in result) { setNotice(result.error); setMobileOpen(true); return; }
+      const signature = JSON.stringify(result.anchor);
+      if (lastSelection.current === signature) return;
+      lastSelection.current = signature;
+      open(result.anchor, result.range, result.notice);
+    };
+    const schedule = (delay: number) => { window.clearTimeout(timer); timer = window.setTimeout(capture, delay); };
+    const controls = (target: EventTarget | null) => target instanceof Element && Boolean(target.closest('button, input, textarea, select, [contenteditable="true"], .primer-review-panel, .primer-review-launcher'));
+    const down = () => { pointerDown = true; window.clearTimeout(timer); };
+    const up = (event: PointerEvent) => { pointerDown = false; if (!controls(event.target)) schedule(0); };
+    const key = (event: KeyboardEvent) => { if (!controls(event.target)) schedule(0); };
+    // Native mobile selection handles may update without a matching pointer event.
+    const change = () => { if (!pointerDown) schedule(350); };
+    document.addEventListener('pointerdown', down);
+    document.addEventListener('pointerup', up);
+    document.addEventListener('pointercancel', up);
+    document.addEventListener('keyup', key);
+    document.addEventListener('selectionchange', change);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('pointerdown', down);
+      document.removeEventListener('pointerup', up);
+      document.removeEventListener('pointercancel', up);
+      document.removeEventListener('keyup', key);
+      document.removeEventListener('selectionchange', change);
+    };
+  }, [articleRef, guide, open]);
+
+  const cancel = () => {
+    setDraft(null); setError(''); setNotice(''); lastSelection.current = '';
+    clearHighlight.current?.(); clearHighlight.current = null;
+    window.getSelection()?.removeAllRanges();
   };
   const save = async () => {
     if (!draft || busy) return;
     setBusy(true); setError(''); setNotice('');
     try {
-      const result = await api<{ comment: Comment }>(`/api/guides/${encodeURIComponent(guide.id)}/comments`, {
-        method: 'POST', body: JSON.stringify(draft),
+      const { editingId, ...input } = draft;
+      const result = await api<{ comment: Comment }>(`/api/guides/${encodeURIComponent(guide.id)}/comments`, { method: 'POST', body: JSON.stringify(input) });
+      setComments(previous => previous.some(comment => comment.id === result.comment.id) ? previous : [...previous, result.comment]);
+      let removedOld = false;
+      if (editingId) {
+        try {
+          await api(`/api/guides/${encodeURIComponent(guide.id)}/comments/${encodeURIComponent(editingId)}`, { method: 'DELETE' });
+          removedOld = true;
+          setComments(previous => previous.filter(comment => comment.id !== editingId));
+        } catch {
+          setError('Your edited comment was saved. The earlier copy could not be removed. You can delete that copy separately.');
+        }
+      }
+      setSelected(previous => {
+        const next = removedOld ? previous.filter(id => id !== editingId) : previous;
+        return next.includes(result.comment.id) || next.length >= 12 ? next : [...next, result.comment.id];
       });
-      setComments(current => current.some(comment => comment.id === result.comment.id) ? current : [...current, result.comment]);
-      setSelected(current => current.includes(result.comment.id) || current.length >= 12 ? current : [...current, result.comment.id]);
-      setDraft(null);
-      setNotice('Comment saved. Select Update primer to apply your feedback.');
+      setDraft(null); lastSelection.current = '';
+      clearHighlight.current?.(); clearHighlight.current = null;
+      window.getSelection()?.removeAllRanges();
+      setNotice('Comment saved. Apply selected comments when your review is ready.');
     } catch (cause) { setError((cause as Error).message); }
     finally { setBusy(false); }
   };
   const remove = async (id: string) => {
+    if (busy) return;
     setBusy(true); setError(''); setNotice('');
     try {
       await api(`/api/guides/${encodeURIComponent(guide.id)}/comments/${encodeURIComponent(id)}`, { method: 'DELETE' });
-      setComments(current => current.filter(comment => comment.id !== id));
-      setSelected(current => current.filter(value => value !== id));
-      setNotice('Comment deleted. You can remove remembered teaching preferences from your learning profile.');
+      setComments(previous => previous.filter(comment => comment.id !== id));
+      setSelected(previous => previous.filter(value => value !== id));
+      if (draft?.editingId === id) cancel();
+      clearHighlight.current?.(); clearHighlight.current = null;
+      setNotice('Comment deleted. Remembered teaching preferences remain available in your learning profile.');
     } catch (cause) { setError((cause as Error).message); }
     finally { setBusy(false); }
   };
-  const actionable = comments.some(comment => selected.includes(comment.id) && (['change', 'question'].includes(comment.kind) || comment.remember));
-  return <Context.Provider value={{ guide, comments, draft, busy: busy || loading, open, setDraft, save, error }}>
-    {children}
-    <section className="primer-comments no-print" aria-labelledby="primer-comments-title">
-      <h2 id="primer-comments-title">Teach the teacher.</h2>
-      <p>Comment beside a passage or select its text first. Your feedback can improve this primer and future explanations.</p>
-      {loading && <p role="status">Loading your comments…</p>}
-      {error && <p className="form-error" role="alert">{error} {loading === false && !comments.length && <button className="text-button" onClick={() => setRetry(value => value + 1)}>Reload comments</button>}</p>}
-      {notice && <p className="form-success" role="status">{notice}</p>}
-      {!loading && !comments.length && <p className="comment-empty">Use a passage’s Comment button to begin. Saving a comment makes no model request.</p>}
-      {comments.length > 0 && <>
-        <p className="field-note">Select up to 12 comments for a revision. Questions and change requests guide edits. Praise and preservation retain useful explanations.</p>
-        <ul className="saved-comments">{comments.map(comment => <li key={comment.id}>
-          <label className="comment-selection"><input type="checkbox" checked={selected.includes(comment.id)} disabled={busy || creating || (!selected.includes(comment.id) && selected.length >= 12)} onChange={event => setSelected(current => event.target.checked ? [...current, comment.id] : current.filter(id => id !== comment.id))} /><span>{kindNames[comment.kind]}</span></label>
-          <a className="comment-anchor" href={`#passage-${comment.anchor.sectionId}-${comment.anchor.blockIndex}`}>{comment.anchor.quote}</a>
-          <p>{comment.text}</p>
-          <div className="comment-meta"><span>{comment.remember ? 'Adapt future teaching' : 'This primer only'}</span><button type="button" className="text-button" disabled={busy || creating} onClick={() => void remove(comment.id)}>Delete comment</button></div>
-        </li>)}</ul>
-        <button type="button" className="primary-button" disabled={!actionable || !liveAvailable || creating || busy || loading} onClick={() => void onRevise({ query: guide.query, minutes: guide.minutes, mode: 'live', parentGuideId: guide.id, commentIds: selected })}>{creating ? 'Starting…' : 'Update primer from comments'}</button>
-        <p className="field-note">Updates create a new primer. Your original stays in your library. Live generation uses the configured model API.</p>
-        {!liveAvailable && <p className="field-note">You can save comments now. Updating a primer needs live generation to be configured.</p>}
-        {!actionable && <p className="field-note">Select a question, change request, or feedback marked for future teaching.</p>}
-      </>}
-    </section>
-  </Context.Provider>;
+  const edit = (comment: Comment) => {
+    if (draft?.text.trim()) { setNotice('Save or cancel your current comment before editing another. Your draft is preserved.'); return; }
+    setDraft({ anchor: comment.anchor, text: comment.text, kind: comment.kind, remember: comment.remember, idempotencyKey: crypto.randomUUID(), editingId: comment.id });
+    setError(''); setNotice(''); setMobileOpen(true); markAnchor(comment.anchor); setFocusVersion(value => value + 1);
+  };
+  const focus = (anchor: Anchor) => {
+    if (narrow) { setMobileOpen(false); window.requestAnimationFrame(() => markAnchor(anchor)); }
+    else markAnchor(anchor);
+  };
+  const revise = async () => {
+    if (draft?.text.trim()) { setNotice('Save or cancel your current comment before applying the review.'); return; }
+    try { await onRevise({ query: guide.query, minutes: guide.minutes, mode: 'live', parentGuideId: guide.id, commentIds: selected }); }
+    catch (cause) { setError((cause as Error).message); }
+  };
+  return <Context.Provider value={{ guide, comments, selected, draft, busy, loading, creating, liveAvailable, error, notice, mobileOpen, narrow, focusVersion,
+    setMobileOpen, setDraft, save, remove, revise, focus, edit, cancel,
+    openWhole: () => { const quote = normalizeAnchorText(guide.title); open({ targetId: 'primer', quote, startOffset: 0, endOffset: quote.length }); },
+    toggle: (id, checked) => setSelected(previous => checked ? previous.length < 12 && !previous.includes(id) ? [...previous, id] : previous : previous.filter(value => value !== id)),
+    reload: () => setRetry(value => value + 1),
+  }}>{children}</Context.Provider>;
 }
 
-export function CommentablePassage({ block, sectionId, blockIndex, children }: {
-  block: Block; sectionId: string; blockIndex: number; children: React.ReactNode;
-}) {
+export function PrimerReviewPanel() {
   const context = useContext(Context);
-  const content = useRef<HTMLDivElement>(null);
-  const [selection, setSelection] = useState('');
+  const panel = useRef<HTMLElement>(null);
+  const body = useRef<HTMLDivElement>(null);
   const editor = useRef<HTMLTextAreaElement>(null);
-  const active = context?.draft?.anchor.sectionId === sectionId && context.draft.anchor.blockIndex === blockIndex;
-  useEffect(() => { if (active) editor.current?.focus(); }, [active]);
-  if (!context) return children;
-  const { draft, busy, setDraft, save } = context;
-  const fullText = normalize(blockText(block));
-  const capture = () => {
-    const current = window.getSelection();
-    const quote = normalize(current?.toString() ?? '');
-    const contained = current?.rangeCount && content.current?.contains(current.getRangeAt(0).commonAncestorContainer);
-    setSelection(contained && quote && quote.length <= 2000 && fullText.includes(quote) && fullText.indexOf(quote) === fullText.lastIndexOf(quote) ? quote : '');
-  };
-  const count = context.comments.filter(comment => comment.anchor.sectionId === sectionId && comment.anchor.blockIndex === blockIndex).length;
-  return <div className={`commentable-passage ${active ? 'comment-active' : ''}`} id={`passage-${sectionId}-${blockIndex}`}>
-    <div className="passage-content" ref={content} onMouseUp={capture} onTouchEnd={capture} onKeyUp={capture}>{children}</div>
-    <div className="passage-actions no-print"><button className="text-button" type="button" disabled={busy} onMouseDown={event => event.preventDefault()} onClick={() => context.open({ sectionId, blockIndex, quote: selection || fullText.slice(0, 2000) })} aria-label={`Comment on passage ${blockIndex + 1} in ${context.guide.sections.find(section => section.id === sectionId)?.title ?? 'this section'}`}>{selection ? 'Comment on selection' : 'Comment'}{count ? ` · ${count}` : ''}</button></div>
-    {active && draft && <form className="passage-comment-form no-print" onSubmit={event => { event.preventDefault(); void save(); }}>
-      <h3>What would help here?</h3><blockquote>{draft.anchor.quote}</blockquote>
-      <label>Feedback type<select value={draft.kind} disabled={busy} onChange={event => setDraft(current => current ? { ...current, kind: event.target.value as Comment['kind'] } : null)}>{Object.entries(kindNames).map(([kind, label]) => <option key={kind} value={kind}>{label}</option>)}</select></label>
-      <label>Your comment<textarea ref={editor} value={draft.text} maxLength={1200} rows={3} required disabled={busy} placeholder="For example: show a small numerical example before introducing the equation." onChange={event => setDraft(current => current ? { ...current, text: event.target.value } : null)} /></label>
-      <label className="remember-comment"><input type="checkbox" checked={draft.remember} disabled={busy} onChange={event => setDraft(current => current ? { ...current, remember: event.target.checked } : null)} /><span>Use this feedback to adapt future primers</span></label>
-      <p className="field-note">After a successful revision, the teacher may remember a tentative teaching preference. You can inspect or remove it in your profile.</p>
-      {context.error && <p className="form-error" role="alert">{context.error}</p>}
-      <div className="comment-form-actions"><button className="primary-button" type="submit" disabled={busy || !draft.text.trim()}>{busy ? 'Saving…' : 'Save comment'}</button><button type="button" className="text-button" disabled={busy} onClick={() => setDraft(null)}>Cancel</button></div>
-    </form>}
-  </div>;
+  useEffect(() => {
+    if (context?.narrow || !panel.current) {
+      panel.current?.style.removeProperty('max-height');
+      return;
+    }
+    let frame = 0;
+    const fit = () => {
+      frame = 0;
+      if (!panel.current) return;
+      const top = Math.max(28, panel.current.getBoundingClientRect().top);
+      panel.current.style.maxHeight = `${Math.max(0, window.innerHeight - top - 28)}px`;
+    };
+    const schedule = () => { if (!frame) frame = window.requestAnimationFrame(fit); };
+    fit();
+    window.addEventListener('resize', schedule);
+    window.addEventListener('scroll', schedule, { passive: true });
+    return () => {
+      window.cancelAnimationFrame(frame);
+      window.removeEventListener('resize', schedule);
+      window.removeEventListener('scroll', schedule);
+      panel.current?.style.removeProperty('max-height');
+    };
+  }, [context?.narrow]);
+  useEffect(() => {
+    if (context?.draft && (!context.narrow || context.mobileOpen)) {
+      const frame = window.requestAnimationFrame(() => {
+        body.current?.scrollTo({ top: 0, behavior: 'instant' });
+        editor.current?.focus({ preventScroll: true });
+      });
+      return () => window.cancelAnimationFrame(frame);
+    }
+  }, [context?.focusVersion, context?.mobileOpen, context?.narrow, Boolean(context?.draft)]);
+  useEffect(() => {
+    if (!context?.narrow || !context.mobileOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    const readingPosition = window.scrollY;
+    const previousFocus = document.activeElement as HTMLElement | null;
+    document.body.style.overflow = 'hidden';
+    if (!context.draft) window.requestAnimationFrame(() => panel.current?.querySelector<HTMLElement>('button')?.focus({ preventScroll: true }));
+    const keyboard = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { event.preventDefault(); context.setMobileOpen(false); }
+      if (event.key !== 'Tab') return;
+      const focusable = [...(panel.current?.querySelectorAll<HTMLElement>('button:not(:disabled), textarea:not(:disabled), select:not(:disabled), input:not(:disabled), [tabindex="0"]') ?? [])];
+      const first = focusable[0]; const last = focusable.at(-1);
+      if (event.shiftKey && (document.activeElement === first || !panel.current?.contains(document.activeElement))) { event.preventDefault(); last?.focus(); }
+      else if (!event.shiftKey && (document.activeElement === last || !panel.current?.contains(document.activeElement))) { event.preventDefault(); first?.focus(); }
+    };
+    document.addEventListener('keydown', keyboard);
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener('keydown', keyboard);
+      window.scrollTo({ top: readingPosition, behavior: 'instant' });
+      if (previousFocus?.isConnected && !panel.current?.contains(previousFocus)) previousFocus.focus({ preventScroll: true });
+    };
+  }, [context?.narrow, context?.mobileOpen]);
+  if (!context) return null;
+  const { comments, selected, draft, busy, loading, creating, liveAvailable } = context;
+  const disabled = busy || loading || creating;
+  const actionable = comments.some(comment => selected.includes(comment.id) && (['change', 'question'].includes(comment.kind) || comment.remember));
+  return <>
+    <button type="button" className="primer-review-launcher no-print" aria-expanded={context.mobileOpen} aria-controls="primer-review-panel" onClick={() => context.setMobileOpen(true)}>Review primer <span>{draft ? 'Draft' : comments.length}</span></button>
+    {context.narrow && context.mobileOpen && <div className="primer-review-backdrop no-print" onClick={() => context.setMobileOpen(false)} />}
+    <section ref={panel} id="primer-review-panel" className={`primer-review-panel no-print ${context.mobileOpen ? 'is-open' : ''}`} role={context.narrow && context.mobileOpen ? 'dialog' : undefined} aria-modal={context.narrow && context.mobileOpen ? true : undefined} aria-labelledby="primer-review-title">
+      <header className="primer-review-heading"><div><span className="review-eyebrow">YOUR REVIEW</span><h2 id="primer-review-title">Teach the teacher.</h2></div><button type="button" className="review-back" onClick={() => context.setMobileOpen(false)} aria-label="Back to primer">Back to primer <span aria-hidden="true">×</span></button></header>
+      <div ref={body} className="primer-review-body">
+        <p className="review-intro">Select any primer text to leave a comment. Collect your feedback, then apply the review.</p>
+        {loading && <p className="review-status" role="status">Loading your comments…</p>}
+        {context.error && <p className="review-error" role="alert">{context.error} {!loading && !comments.length && <button type="button" className="text-button" onClick={context.reload}>Reload comments</button>}</p>}
+        {context.notice && <p className="review-notice" role="status">{context.notice}</p>}
+        {draft && <form className="review-composer" onSubmit={event => { event.preventDefault(); void context.save(); }}>
+          <div className="review-composer-heading"><h3>{draft.editingId ? 'Edit comment' : draft.anchor.targetId === 'primer' ? 'Whole-primer comment' : 'Comment on this passage'}</h3><button type="button" className="review-cancel" onClick={context.cancel} disabled={busy} aria-label="Cancel comment">×</button></div>
+          {draft.anchor.targetId !== 'primer' && <blockquote>{draft.anchor.quote}</blockquote>}
+          <label htmlFor="primer-review-comment">Your comment</label><textarea id="primer-review-comment" ref={editor} value={draft.text} maxLength={1200} rows={4} required disabled={disabled} placeholder="What would you change, question, or keep?" onChange={event => context.setDraft(previous => previous ? { ...previous, text: event.target.value } : null)} />
+          <label htmlFor="primer-review-kind">Intent</label><select id="primer-review-kind" value={draft.kind} disabled={disabled} onChange={event => context.setDraft(previous => previous ? { ...previous, kind: event.target.value as Comment['kind'] } : null)}>{Object.entries(kindNames).map(([kind, label]) => <option key={kind} value={kind}>{label}</option>)}</select>
+          <label className="remember-comment"><input type="checkbox" checked={draft.remember} disabled={disabled} onChange={event => context.setDraft(previous => previous ? { ...previous, remember: event.target.checked } : null)} /><span>Use this feedback to adapt future primers</span></label>
+          <p className="review-small">After a successful revision, the teacher may remember a tentative preference. You can remove it in your profile.</p>
+          <button className="primary-button" type="submit" disabled={disabled || !draft.text.trim()}>{busy ? 'Saving…' : draft.editingId ? 'Save changes' : 'Save comment'}</button>
+        </form>}
+        {!loading && !comments.length && !draft && <div className="review-empty"><span aria-hidden="true">✎</span><h3>Start with a passage</h3><p>Select text anywhere in the primer. Ask a question, suggest a change, or mark something worth keeping.</p><ol><li>Read and select text</li><li>Collect your comments</li><li>Apply your review</li></ol></div>}
+        {!draft && <button type="button" className="review-whole" disabled={disabled} onClick={context.openWhole}>Add a whole-primer comment <span aria-hidden="true">+</span></button>}
+        {comments.length > 0 && <ol className="saved-comments" aria-label="Saved review comments">{comments.map((comment, index) => <li className={`${!selected.includes(comment.id) ? 'comment-excluded' : ''} ${draft?.editingId === comment.id ? 'comment-editing' : ''}`} key={comment.id}>
+          <div className="comment-heading"><label className="comment-selection"><input type="checkbox" checked={selected.includes(comment.id)} aria-label={`Include comment ${index + 1} in revision`} disabled={disabled || (!selected.includes(comment.id) && selected.length >= 12)} onChange={event => context.toggle(comment.id, event.target.checked)} /><span>{String(index + 1).padStart(2, '0')}</span></label><span className="comment-kind">{kindNames[comment.kind]}</span></div>
+          {comment.anchor.targetId === 'primer' ? <p className="comment-global">Whole primer</p> : <button type="button" className="comment-anchor" onClick={() => context.focus(comment.anchor)} title="Find this passage in the primer"><blockquote>{comment.anchor.quote}</blockquote></button>}
+          <p className="comment-text">{comment.text}</p>
+          <p className="comment-scope">{comment.remember ? 'Adapt future teaching' : 'This primer only'}</p>
+          <div className="comment-actions"><button type="button" disabled={disabled || Boolean(draft?.text.trim())} onClick={() => context.edit(comment)}>Edit</button><button type="button" disabled={disabled} onClick={() => void context.remove(comment.id)}>Delete</button></div>
+        </li>)}</ol>}
+      </div>
+      <footer className="primer-review-footer"><span>{selected.length} / 12 comments selected</span><button type="button" className="primary-button" disabled={disabled || !actionable || !liveAvailable || Boolean(draft?.text.trim())} onClick={() => void context.revise()}>{creating ? 'Starting…' : 'Apply selected comments'}</button><p>{draft?.text.trim() ? 'Save or cancel your current comment first.' : !liveAvailable ? 'You can save comments. Updating a primer needs live generation.' : 'A revision creates a new primer. Your original stays in your library.'}</p></footer>
+    </section>
+  </>;
 }

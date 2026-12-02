@@ -37,7 +37,8 @@ assert.equal((await second(`/api/jobs/${job.id}`)).status, 404);
 const section = guide.value.sections.find(section => section.blocks.some(block => block.type === 'paragraph'));
 const blockIndex = section.blocks.findIndex(block => block.type === 'paragraph');
 const commentsPath = `/api/guides/${job.guideId}/comments`;
-const commentInput = { anchor: { sectionId: section.id, blockIndex, quote: section.blocks[blockIndex].text.slice(0, 80) }, text: 'Define notation before using equations.', kind: 'change', remember: true, idempotencyKey: crypto.randomUUID() };
+const normalized = value => value.normalize('NFKC').replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/\s+/g, ' ').trim();
+const commentInput = { anchor: { targetId: 'title', quote: normalized(guide.value.title) }, text: 'Define notation before using equations.', kind: 'change', remember: true, idempotencyKey: crypto.randomUUID() };
 assert.equal((await second(commentsPath)).status, 404);
 assert.equal((await second(commentsPath, { method: 'POST', body: JSON.stringify(commentInput) })).status, 404);
 const invalidAnchor = await first(commentsPath, { method: 'POST', body: JSON.stringify({ ...commentInput, anchor: { ...commentInput.anchor, quote: 'This sentence does not occur in the saved primer.' } }) });
@@ -47,6 +48,24 @@ const repeatedComment = await first(commentsPath, { method: 'POST', body: JSON.s
 assert.equal(repeatedComment.status, 200); assert.equal(repeatedComment.value.created, false); assert.deepEqual(repeatedComment.value.comment, comment.value.comment);
 assert.equal((await first(commentsPath, { method: 'POST', body: JSON.stringify({ ...commentInput, text: 'A different comment with the same request key.' }) })).status, 409);
 assert.deepEqual((await first(commentsPath)).value.comments, [comment.value.comment]);
+const span = normalized(`${guide.value.title} ${guide.value.subtitle}`);
+const selectionQuote = span.slice(Math.max(0, normalized(guide.value.title).length - 12), normalized(guide.value.title).length + 28).trim();
+const startOffset = span.indexOf(selectionQuote);
+const endOffset = startOffset + selectionQuote.length;
+const selectionAnchors = [
+  { targetId: `sections.${section.id}.title`, quote: normalized(section.title) },
+  { targetId: 'objectives.0', quote: normalized(guide.value.objectives[0]) },
+  { targetId: 'title', endTargetId: 'subtitle', quote: selectionQuote, startOffset, endOffset },
+  { sectionId: section.id, blockIndex, quote: section.blocks[blockIndex].text.slice(0, 80) },
+];
+const comments = [comment.value.comment];
+for (const anchor of selectionAnchors) {
+  const saved = await first(commentsPath, { method: 'POST', body: JSON.stringify({ ...commentInput, anchor, remember: false, idempotencyKey: crypto.randomUUID() }) });
+  assert.equal(saved.status, 201); assert.deepEqual(saved.value.comment.anchor, anchor); comments.push(saved.value.comment);
+}
+assert.deepEqual((await first(commentsPath)).value.comments.map(comment => comment.id).sort(), comments.map(comment => comment.id).sort());
+const badOffset = await first(commentsPath, { method: 'POST', body: JSON.stringify({ ...commentInput, idempotencyKey: crypto.randomUUID(), anchor: { ...commentInput.anchor, startOffset: 1, endOffset: normalized(guide.value.title).length } }) });
+assert.equal(badOffset.status, 400);
 assert.equal((await first('/api/guides', { method: 'POST', body: JSON.stringify({ query: guide.value.query, mode: 'sample', parentGuideId: job.guideId, commentIds: [comment.value.comment.id] }) })).status, 400);
 assert.equal((await first('/api/guides', { method: 'POST', body: JSON.stringify({ query: guide.value.query, mode: 'live', commentIds: [comment.value.comment.id] }) })).status, 400);
 assert.equal((await first('/api/bootstrap')).value.profile.teachingSkills.length, 0);
@@ -67,10 +86,10 @@ const changedAgain = await first('/api/profile', { method: 'PATCH', body: JSON.s
 assert.equal(changedAgain.status, 200); assert.equal(changedAgain.value.profile.presentation, 'visual');
 const reset = await first('/api/profile', { method: 'DELETE' }); assert.equal(reset.status, 200); assert.equal(reset.value.profile.memories.length, 0);
 assert.equal(reset.value.profile.teachingSkills.length, 0);
-assert.equal((await first(commentsPath)).value.comments.length, 1);
+assert.equal((await first(commentsPath)).value.comments.length, comments.length);
 assert.equal((await second(`${commentsPath}/${comment.value.comment.id}`, { method: 'DELETE' })).status, 404);
-assert.equal((await first(`${commentsPath}/${comment.value.comment.id}`, { method: 'DELETE' })).status, 200);
+for (const saved of comments) assert.equal((await first(`${commentsPath}/${saved.id}`, { method: 'DELETE' })).status, 200);
 assert.deepEqual((await first(commentsPath)).value.comments, []);
 assert.equal((await second('/api/bootstrap')).value.profile.version, 1);
 assert.equal((await first('/api/guides', { method: 'POST', body: JSON.stringify({ query: 'Explain the attention mechanism', mode: 'live' }) })).status, bootstrap.value.liveAvailable ? 403 : 503);
-console.log('Smoke checks passed: generation, saved lessons, private anchored comments, idempotency, feedback, reset, runtime capabilities, input validation, and access control.');
+console.log('Smoke checks passed: generation, document selections across title/headings/objectives/elements, legacy comments, idempotency, feedback, reset, runtime capabilities, and access control.');

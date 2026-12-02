@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 import { checkMathRendering } from './math-browser-check.mjs';
+import { checkDocumentSelection, checkReviewNavigation, checkMobileReview } from './selection-browser-check.mjs';
 const base = process.env.TEST_BASE_URL ?? 'http://127.0.0.1:5173';
 const executablePath = process.env.CHROME_PATH ?? (process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : chromium.executablePath());
 const browser = await chromium.launch({ headless: true, executablePath });
@@ -18,12 +19,8 @@ try {
   assert.ok(await page.locator('.understanding-check').count());
   await page.locator('.guide-article .teaching-capabilities summary').click();
   assert.match(await page.locator('.guide-article .teaching-capabilities').innerText(), /Image generation is not connected/);
-  const passage = page.locator('.commentable-passage').first();
-  await passage.getByRole('button', { name: /Comment on passage/ }).click();
-  await page.getByLabel('Your comment', { exact: true }).fill('For all topics, introduce notation through a small worked example.');
-  assert.equal(await page.getByRole('checkbox', { name: 'Use this feedback to adapt future primers' }).isChecked(), true);
-  await page.getByRole('button', { name: 'Save comment', exact: true }).click();
-  await page.getByText('Comment saved. Select Update primer to apply your feedback.').waitFor();
+  const selectionChecks = await checkDocumentSelection(page);
+  await checkReviewNavigation(page);
   assert.match(await page.locator('.saved-comments').innerText(), /introduce notation through a small worked example/);
   await page.reload({ waitUntil: 'networkidle' });
   await page.locator('.saved-comments').waitFor();
@@ -50,7 +47,7 @@ try {
   await page.emulateMedia({ media: 'print' });
   assert.equal(await page.locator('.guide-article details:not([open])').count(), 0);
   assert.equal(await page.locator('.sidebar').isVisible(), false);
-  assert.equal(await page.locator('.primer-comments').isVisible(), false);
+  assert.equal(await page.locator('.primer-review-panel').isVisible(), false);
   assert.equal(await page.locator('.primer-print-sources').isVisible(), true);
   await page.screenshot({ path: '.cache/primer-print.png', fullPage: true });
   const pdf = await page.pdf({ path: '.cache/primer-export.pdf', format: 'A4', printBackground: true, preferCSSPageSize: true });
@@ -62,6 +59,7 @@ try {
   assert.equal(await page.locator('.guide-article details[open]').count(), openDetails);
   assert.equal(await page.locator('.sidebar').isVisible(), true);
   await page.setViewportSize({ width: 390, height: 844 });
+  await checkMobileReview(page);
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: '.cache/reader-mobile.png', fullPage: true });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'Mobile page overflows horizontally.');
@@ -69,5 +67,5 @@ try {
   assert.ok(paragraphSize >= 16, 'Lesson text must remain at least 16px on mobile.');
   assert.deepEqual(errors, []);
   const math = await checkMathRendering(browser, base);
-  console.log(JSON.stringify({ passed: true, checks: ['sample generation', 'all visual block types', 'capability disclosure', 'anchored comments persist after reload', 'profile editing', 'feedback submission', 'answer disclosure', 'PDF export includes expanded content and sources', 'PDF export restores reader state', 'mobile layout', 'readable mobile typography'], math, pdf: 'primer-export.pdf', screenshots: ['home-desktop.png', 'reader-desktop.png', 'reader-mobile.png', 'primer-print.png', 'math-desktop.png', 'math-mobile.png'] }));
+  console.log(JSON.stringify({ passed: true, checks: [...selectionChecks, 'saved comment navigation and draft preservation', 'mobile review drawer and reading position', 'sample generation', 'all visual block types', 'capability disclosure', 'anchored comments persist after reload', 'profile editing', 'feedback submission', 'answer disclosure', 'PDF export includes expanded content and sources', 'PDF export restores reader state', 'mobile layout', 'readable mobile typography'], math, pdf: 'primer-export.pdf', screenshots: ['home-desktop.png', 'reader-desktop.png', 'reader-mobile.png', 'primer-print.png', 'math-desktop.png', 'math-mobile.png'] }));
 } finally { await browser.close(); }

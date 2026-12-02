@@ -20,7 +20,7 @@ export const BlockSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('check'), question: z.string(), answer: z.string(), explanation: z.string() }),
 ]);
 export type Block = z.infer<typeof BlockSchema>;
-export const SectionSchema = z.object({ id: z.string(), title: z.string(), purpose: z.string(), minutes: z.number(), blocks: z.array(BlockSchema) });
+export const SectionSchema = z.object({ id: z.string().min(1).max(100), title: z.string(), purpose: z.string(), minutes: z.number(), blocks: z.array(BlockSchema) });
 export const GuideSchema = z.object({
   id: z.string(), title: z.string(), subtitle: z.string(), query: z.string(),
   createdAt: z.string(), researchAsOf: z.string(), minutes: z.number().int().min(1).max(30),
@@ -36,9 +36,20 @@ export const GuideSchema = z.object({
 export type Guide = z.infer<typeof GuideSchema>;
 
 export const CommentAnchorSchema = z.object({
-  sectionId: z.string().min(1).max(100), blockIndex: z.number().int().min(0).max(11),
-  quote: z.string().trim().min(3).max(2000),
+  sectionId: z.string().min(1).max(100).optional(), blockIndex: z.number().int().min(0).max(11).optional(),
+  targetId: z.string().min(1).max(300).optional(), endTargetId: z.string().min(1).max(300).optional(),
+  startOffset: z.number().int().min(0).max(12000).optional(), endOffset: z.number().int().min(1).max(12000).optional(),
+  quote: z.string().trim().min(1).max(2000),
+}).superRefine((anchor, context) => {
+  const legacy = anchor.sectionId !== undefined || anchor.blockIndex !== undefined;
+  const offsets = anchor.startOffset !== undefined || anchor.endOffset !== undefined;
+  if (legacy && (anchor.targetId !== undefined || anchor.endTargetId !== undefined || offsets)) context.addIssue({ code: 'custom', message: 'Use either a legacy passage anchor or a target anchor.' });
+  if (legacy && (anchor.sectionId === undefined || anchor.blockIndex === undefined)) context.addIssue({ code: 'custom', message: 'Legacy anchors require a section and block.' });
+  if (!legacy && !anchor.targetId) context.addIssue({ code: 'custom', message: 'Choose a review target.' });
+  if ((anchor.startOffset === undefined) !== (anchor.endOffset === undefined)) context.addIssue({ code: 'custom', message: 'Provide both selection offsets.' });
+  if (anchor.startOffset !== undefined && anchor.endOffset !== undefined && anchor.endOffset <= anchor.startOffset) context.addIssue({ code: 'custom', message: 'Selection offsets must identify nonempty text in reading order.' });
 });
+export type CommentAnchor = z.infer<typeof CommentAnchorSchema>;
 const CommentFields = {
   anchor: CommentAnchorSchema, text: z.string().trim().min(1).max(1200),
   kind: z.enum(['change', 'question', 'praise', 'preserve']), remember: z.boolean().default(false),
