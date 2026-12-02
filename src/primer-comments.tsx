@@ -45,7 +45,10 @@ export function PrimerComments({ articleRef, guide, liveAvailable, creating, onR
   }, [articleRef, guide]);
   useEffect(() => {
     const media = window.matchMedia('(max-width: 1000px)');
-    const changed = () => setNarrow(media.matches);
+    const changed = () => {
+      setNarrow(media.matches);
+      if (!media.matches) setMobileOpen(false);
+    };
     media.addEventListener('change', changed);
     return () => media.removeEventListener('change', changed);
   }, []);
@@ -63,7 +66,7 @@ export function PrimerComments({ articleRef, guide, liveAvailable, creating, onR
 
   const open = useCallback((anchor: Anchor, range?: Range, selectionNotice?: string) => {
     if (current.current.busy) return;
-    setMobileOpen(true);
+    if (narrow) setMobileOpen(true);
     if (current.current.draft?.text.trim()) {
       setNotice('Save or cancel your current comment before selecting another passage. Your draft is preserved.');
       setFocusVersion(value => value + 1);
@@ -79,7 +82,7 @@ export function PrimerComments({ articleRef, guide, liveAvailable, creating, onR
       clearHighlight.current = range ? highlightPrimerRange(article, range, fallback) : focusPrimerAnchor(article, guide, anchor);
     }
     setFocusVersion(value => value + 1);
-  }, [articleRef, guide]);
+  }, [articleRef, guide, narrow]);
 
   useEffect(() => {
     let pointerDown = false;
@@ -89,7 +92,7 @@ export function PrimerComments({ articleRef, guide, liveAvailable, creating, onR
       if (pointerDown || !articleRef.current) return;
       const result = capturePrimerSelection(articleRef.current, guide, window.getSelection());
       if (!result) return;
-      if ('error' in result) { setNotice(result.error); setMobileOpen(true); return; }
+      if ('error' in result) { setNotice(result.error); if (narrow) setMobileOpen(true); return; }
       const signature = JSON.stringify(result.anchor);
       if (lastSelection.current === signature) return;
       lastSelection.current = signature;
@@ -115,7 +118,7 @@ export function PrimerComments({ articleRef, guide, liveAvailable, creating, onR
       document.removeEventListener('keyup', key);
       document.removeEventListener('selectionchange', change);
     };
-  }, [articleRef, guide, open]);
+  }, [articleRef, guide, open, narrow]);
 
   const cancel = () => {
     setDraft(null); setError(''); setNotice(''); lastSelection.current = '';
@@ -166,7 +169,7 @@ export function PrimerComments({ articleRef, guide, liveAvailable, creating, onR
   const edit = (comment: Comment) => {
     if (draft?.text.trim()) { setNotice('Save or cancel your current comment before editing another. Your draft is preserved.'); return; }
     setDraft({ anchor: comment.anchor, text: comment.text, kind: comment.kind, remember: comment.remember, idempotencyKey: crypto.randomUUID(), editingId: comment.id });
-    setError(''); setNotice(''); setMobileOpen(true); markAnchor(comment.anchor); setFocusVersion(value => value + 1);
+    setError(''); setNotice(''); if (narrow) setMobileOpen(true); markAnchor(comment.anchor); setFocusVersion(value => value + 1);
   };
   const focus = (anchor: Anchor) => {
     if (narrow) { setMobileOpen(false); window.requestAnimationFrame(() => markAnchor(anchor)); }

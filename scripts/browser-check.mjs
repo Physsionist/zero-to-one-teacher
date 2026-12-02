@@ -38,6 +38,11 @@ try {
   const check = page.locator('.understanding-check details').first();
   await check.locator('summary').click();
   assert.equal(await check.getAttribute('open'), '');
+  // Check mobile review separately from PDF viewport emulation.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('.primer-review-panel').waitFor({ state: 'hidden' });
+  await checkMobileReview(page);
+  await page.setViewportSize({ width: 1440, height: 1000 });
   const readerTitle = await page.title();
   const openDetails = await page.locator('.guide-article details[open]').count();
   // Exercise the real export preparation and native PDF renderer without showing a print dialog.
@@ -59,7 +64,6 @@ try {
   assert.equal(await page.locator('.guide-article details[open]').count(), openDetails);
   assert.equal(await page.locator('.sidebar').isVisible(), true);
   await page.setViewportSize({ width: 390, height: 844 });
-  await checkMobileReview(page);
   await page.evaluate(() => window.scrollTo(0, 0));
   await page.screenshot({ path: '.cache/reader-mobile.png', fullPage: true });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), 'Mobile page overflows horizontally.');

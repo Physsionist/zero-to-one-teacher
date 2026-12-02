@@ -5,8 +5,10 @@ export async function dragReviewSelection(page, startId, endId = startId, startO
   const first = page.locator(`[data-review-target="${startId}"]`);
   const last = page.locator(`[data-review-target="${endId}"]`);
   await page.evaluate(() => { document.documentElement.style.scrollBehavior = 'auto'; });
-  await first.scrollIntoViewIfNeeded();
-  await last.scrollIntoViewIfNeeded();
+  await first.evaluate(element => element.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  if (endId !== startId) await last.scrollIntoViewIfNeeded();
+  // Manual mouse coordinates need a painted frame after scrolling or resizing.
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
   const point = (locator, offset) => locator.evaluate((element, index) => {
     const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
     let node = walker.nextNode();
@@ -24,7 +26,20 @@ export async function dragReviewSelection(page, startId, endId = startId, startO
   await page.mouse.down();
   await page.mouse.move(b.x, b.y, { steps: 16 });
   const selected = await page.evaluate(() => window.getSelection()?.toString().normalize('NFKC').replace(/\s+/g, ' ').trim());
-  assert.ok(selected, 'Native dragging must select article content.');
+  if (!selected) {
+    const hit = await page.evaluate(({ a, b }) => ({
+      start: document.elementFromPoint(a.x, a.y)?.outerHTML.slice(0, 300),
+      end: document.elementFromPoint(b.x, b.y)?.outerHTML.slice(0, 300),
+      panel: getComputedStyle(document.querySelector('.primer-review-panel')).display,
+      focus: document.hasFocus(), active: document.activeElement?.outerHTML.slice(0, 200),
+      selection: { text: window.getSelection()?.toString(), anchor: window.getSelection()?.anchorNode?.textContent?.slice(0, 80), count: window.getSelection()?.rangeCount },
+      selectStyle: getComputedStyle(document.elementFromPoint(a.x, a.y)).userSelect,
+      viewport: { scale: visualViewport.scale, width: visualViewport.width, offsetTop: visualViewport.offsetTop },
+    }), { a, b });
+    await page.screenshot({ path: '.cache/selection-failure.png' });
+    await page.mouse.up();
+    throw new Error(`Native dragging must select article content: ${JSON.stringify({ a, b, hit })}`);
+  }
   await page.mouse.up();
   return selected;
 }
@@ -119,6 +134,8 @@ export async function checkReviewNavigation(page) {
 }
 
 export async function checkMobileReview(page) {
+  // The navigation sidebar animates offscreen when the viewport crosses 760px.
+  await page.waitForFunction(() => document.querySelector('.sidebar').getBoundingClientRect().right <= 1);
   await dragReviewSelection(page, 'subtitle');
   const input = page.getByLabel('Your comment', { exact: true });
   await input.waitFor({ state: 'visible' });
