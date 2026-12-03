@@ -201,7 +201,7 @@ describe('bounded teaching strategy memory', () => {
 describe('runtime capabilities and comment review', () => {
   it('reports available representations independently of the model provider', () => {
     expect(getCapabilities(config)).toMatchObject({ model: 'synthetic-model', liveGeneration: true, imageGeneration: false, research: true, diagrams: true, equations: true });
-    expect(getCapabilities({ model: 'image-capable-provider-model', apiKey: 'key' }).liveGeneration).toBe(false);
+    expect(getCapabilities({ model: 'image-capable-provider-model', apiKey: 'key' }).liveGeneration).toBe(true);
     expect(getCapabilities({}).limitations.join(' ')).toContain('no image generation tool');
   });
 

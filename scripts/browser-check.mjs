@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright-core';
 import { checkMathRendering } from './math-browser-check.mjs';
+import { checkModelConnection } from './model-browser-check.mjs';
 import { checkDocumentSelection, checkReviewNavigation, checkMobileReview } from './selection-browser-check.mjs';
 const base = process.env.TEST_BASE_URL ?? 'http://127.0.0.1:5173';
 const executablePath = process.env.CHROME_PATH ?? (process.platform === 'darwin' ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : chromium.executablePath());
@@ -71,5 +72,6 @@ try {
   assert.ok(paragraphSize >= 16, 'Lesson text must remain at least 16px on mobile.');
   assert.deepEqual(errors, []);
   const math = await checkMathRendering(browser, base);
-  console.log(JSON.stringify({ passed: true, checks: [...selectionChecks, 'saved comment navigation and draft preservation', 'mobile review drawer and reading position', 'sample generation', 'all visual block types', 'capability disclosure', 'anchored comments persist after reload', 'profile editing', 'feedback submission', 'answer disclosure', 'PDF export includes expanded content and sources', 'PDF export restores reader state', 'mobile layout', 'readable mobile typography'], math, pdf: 'primer-export.pdf', screenshots: ['home-desktop.png', 'reader-desktop.png', 'reader-mobile.png', 'primer-print.png', 'math-desktop.png', 'math-mobile.png'] }));
+  const model = await checkModelConnection(browser, base);
+  console.log(JSON.stringify({ passed: true, checks: [...selectionChecks, 'saved comment navigation and draft preservation', 'mobile review drawer and reading position', 'sample generation', 'all visual block types', 'capability disclosure', 'anchored comments persist after reload', 'profile editing', 'feedback submission', 'answer disclosure', 'PDF export includes expanded content and sources', 'PDF export restores reader state', 'mobile layout', 'readable mobile typography'], math, model, pdf: 'primer-export.pdf', screenshots: ['home-desktop.png', 'reader-desktop.png', 'reader-mobile.png', 'primer-print.png', 'math-desktop.png', 'math-mobile.png', ...model.screenshots] }));
 } finally { await browser.close(); }

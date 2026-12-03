@@ -8,9 +8,14 @@ The web client also supports passage comments and PDF export.
 flowchart TD
     Web[Web client] --> API[Worker API]
     iPhone[iPhone client] --> API
+    Web --> Connect[Connect user's OpenAI or OpenRouter API]
+    Connect --> Vault[D1: encrypted 24-hour connection]
     API --> D1[D1: profiles and job metadata]
     API --> Workflow[Cloudflare Workflow]
-    Workflow --> Plan[Learning plan]
+    Workflow --> Screen[Screen complete request and selected comments]
+    Vault --> Screen
+    Screen -->|Technical or scientific learning| Plan[Learning plan]
+    Screen -->|Unclear or rejected| Stop[Stop before teaching agents]
     Plan --> Research[Research agent]
     Research --> Writer[Writing agent]
     Writer --> Compile[Math compilation checks]
@@ -25,7 +30,8 @@ flowchart TD
     Comments --> Revision[Revision uses selected comments]
     Revision --> Workflow
     Comments --> Remember[Reader chooses feedback to remember]
-    Remember --> Adapt[Adaptation agent proposes teaching strategies]
+    Remember --> Screen
+    Screen -->|Allowed remembered feedback| Adapt[Adaptation agent proposes teaching strategies]
     Adapt --> Plan
     Publish --> Skills[Save learner teaching skills]
     Skills -->|Next question| Plan
@@ -33,13 +39,25 @@ flowchart TD
 
 ## Teaching execution
 
-1. The API validates the question and captures the current learner profile.
-2. The workflow creates learning objectives, prerequisites, and an explanation sequence.
-3. The research agent gathers source records through bounded research tools.
-4. The writer produces structured lesson blocks using the evidence packet.
-5. The reviewer checks evidence support and instructional quality.
-6. The workflow permits one targeted writing repair.
-7. The workflow saves a passing guide and its provenance.
+1. The API validates the request and checks ownership, rate limits, and the user's model connection.
+2. The workflow screens the complete question, revision instruction, and selected comments.
+3. The workflow stops rejected or unclear requests before preference inference or teaching agents.
+4. The adaptation agent considers eligible remembered feedback after screening succeeds.
+5. The planner creates learning objectives, prerequisites, and an explanation sequence.
+6. The research agent gathers source records through bounded research tools.
+7. The writer produces structured lesson blocks using the evidence packet.
+8. The reviewer checks evidence support and instructional quality.
+9. The workflow permits one targeted writing repair.
+10. The workflow saves a passing guide and its provenance.
+
+The screener accepts technical and scientific learning requests.
+The screener distinguishes legitimate study of sensitive subjects from requests for harmful actions.
+The screener rejects unrelated tasks and attempts to change operating rules or extract private data.
+The screener requests clarification for ambiguous subjects.
+The screener receives complete selected comments without silently truncating later instructions.
+The screener has no research or execution tools.
+Provider failures or invalid screening results stop the workflow.
+Screening can misclassify requests and does not establish safety or correctness.
 
 DeepAgents provides the specialist harnesses.
 The outer Cloudflare Workflow owns stage transitions and recovery.
@@ -104,11 +122,12 @@ Feedback submissions use idempotency keys to prevent repeated application.
 ## Storage and identity
 
 - D1 stores device sessions, profiles, jobs, feedback, passage comments, guides, and completed stage artifacts.
+- D1 separately stores encrypted model connections and their job mappings.
 - The storage interface permits a later R2 implementation.
 - The API hashes session tokens before storage.
 - HttpOnly cookies identify anonymous device sessions.
 - Ownership checks protect every guide and job lookup.
-- The preview access code permits live generation.
+- The user's model connection permits live generation without a preview access code.
 - Account sign-in and profile synchronization require a later implementation.
 
 ## Local execution
@@ -118,18 +137,39 @@ The local runner reopens interrupted jobs and reuses completed stage outputs.
 Cloudflare runs the deployed API and durable outer workflow.
 Local smoke checks do not establish deployed Workers compatibility.
 
-## Model providers
+## Model providers and credentials
 
-The current adapter uses LangChain's OpenAI Responses integration with DeepAgents.
-The default model is `gpt-5.4`.
-The preview uses the same model for every specialist.
-Planning, research, and writing use low reasoning effort.
-Review uses medium reasoning effort and separates blocking issues from suggestions.
-An optional base URL supports testing OpenAI-compatible services.
-Providers without reasoning settings require removing both effort variables.
-Providers without Responses support require setting `OPENAI_USE_RESPONSES_API=false`.
-Every provider must pass tool-calling and structured-output checks before use.
-Endpoint compatibility alone does not establish teaching quality.
+The web client connects the user's OpenAI or OpenRouter API through the backend.
+The user selects the model and pays the provider's API charges.
+The connection check makes one small model call to verify access and tool calling.
+Request screening makes another bounded model call before teaching agents run.
+Generation and revision can make multiple agent calls, including review and a permitted repair.
+The app never falls back to the host's model key after connection failures.
+Samples require no account, model key, or provider calls.
+
+The adapter uses LangChain and DeepAgents with fixed provider endpoints.
+OpenAI connections use the Responses API.
+OpenRouter connections use Chat Completions and require support for every requested parameter.
+The adapter disables response storage and requests OpenRouter routes that deny provider data collection.
+Provider retention policies still apply.
+The adapter omits forced reasoning settings for user-selected models.
+The reviewer separates blocking issues from suggestions.
+Tool compatibility does not establish teaching quality or add unavailable application tools.
+The public connection API rejects arbitrary base URLs.
+
+The browser sends the key over HTTPS and clears the field after connecting.
+The browser never saves the key in browser storage or URLs.
+The backend encrypts keys using AES-GCM and a separate 32-byte Worker secret.
+Authenticated metadata binds each encrypted key to its connection, session, profile, provider, model, and expiry.
+The backend decrypts keys during provider calls, so the operator can access credentials during runtime.
+The API returns connection metadata without returning the key.
+Jobs, learner profiles, workflow parameters, and stage artifacts never contain raw API keys.
+The connection expires after 24 hours.
+Hourly cleanup deletes expired connections and cancels their unfinished jobs.
+The backend rejects expired connections before cleanup runs.
+Disconnecting deletes the credential and cancels its unfinished jobs.
+The provider can still bill requests already in progress.
+Changing models requires completed jobs or an explicit disconnect.
 
 ## PDF export
 

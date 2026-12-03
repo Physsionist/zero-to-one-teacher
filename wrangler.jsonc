@@ -38,6 +38,7 @@
       "class_name": "TeachingWorkflow"
     }
   ],
+  "triggers": { "crons": ["17 * * * *"] },
   "observability": {
     "enabled": true,
     "logs": {

@@ -47,6 +47,7 @@ export async function checkMathRendering(browser, base) {
       profile: { version: 1, background: 'Synthetic reader', goals: '', presentation: 'balanced', detail: 'balanced', memories: [] },
       guides: [{ id: activeGuide.id, title: activeGuide.title, subtitle: activeGuide.subtitle, minutes: activeGuide.minutes, createdAt: activeGuide.createdAt, mode: activeGuide.mode }],
       liveAvailable: true, unlocked: true, samples: [],
+      modelConnection: { available: true, connected: true, provider: 'openai', model: 'synthetic-browser-fixture', expiresAt: '2099-01-01T00:00:00Z' },
       capabilities: { model: 'synthetic-browser-fixture', liveGeneration: true, research: true, diagrams: true, equations: true, imageGeneration: false, limitations: [] },
     };
     else if (path === '/api/guides' && request.method() === 'POST') {

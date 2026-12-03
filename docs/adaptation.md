@@ -17,7 +17,13 @@ The project has not yet measured that outcome in a human comparison study.
 9. Select Apply selected comments.
 
 Comment storage makes no model calls.
-Revisions require configured live generation, an access code, and available quota.
+Revisions require your connected OpenAI or OpenRouter API, a compatible model, and available quota.
+The teacher screens the entire revision instruction and every selected comment before preference inference, planning, or research.
+The teacher accepts technical and scientific learning requests and asks for clarification when the topic remains unclear.
+The teacher rejects unrelated tasks, harmful action requests, and attempts to override operating rules.
+Screening can make mistakes.
+Your provider bills your API account for screening and subsequent agent calls.
+The teacher uses your model connection without requiring an access code or the host's API key.
 The teacher creates a new primer and keeps the original.
 The review panel opens automatically after a selection.
 Selections can span headings, paragraphs, objectives, and other teaching content.
@@ -28,6 +34,25 @@ The reviewer checks selected comments against the revised primer.
 Questions and change requests guide revisions.
 Praise and preservation identify explanations the revision should retain.
 Deleting a comment does not remove an existing teaching preference.
+
+## Connect your model API
+
+1. Open the model connection controls in the web client.
+2. Select OpenAI or OpenRouter and enter a compatible model ID.
+3. Enter your provider API key.
+4. Connect and allow one small provider call to check access and tool calling.
+5. Generate a technical or scientific primer, or revise an existing primer.
+6. Disconnect when you finish using the connection.
+
+Sample primers require no account or API key.
+The provider can charge for connection checks, screening, generation, and revisions.
+The web app sends your key through the backend over HTTPS.
+The backend encrypts the key and expires the connection after 24 hours.
+The browser never saves your key in browser storage.
+The application operator can access decrypted credentials during runtime.
+Disconnecting removes the encrypted key and cancels unfinished primers.
+The provider can still bill requests already in progress.
+The app rejects arbitrary provider base URLs.
 
 ## Understand remembered teaching strategies
 

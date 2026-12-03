@@ -4,6 +4,8 @@ The SwiftUI client connects to the same private workspace API as the web app.
 The client requires iOS 17 and Xcode 15 or later.
 The project uses no third-party packages.
 The client uses the repository's [MIT license](../../LICENSE).
+The native client currently supports samples, saved primers, feedback, and learning profiles.
+The web client provides model connections, live generation, and revisions.
 
 ## Run
 
@@ -12,8 +14,8 @@ The client uses the repository's [MIT license](../../LICENSE).
 3. Select the shared `FirstPrinciples` scheme and an iPhone simulator.
 4. Run the app.
 5. Open Settings and connect to `http://localhost:5173`.
-6. Enter your workspace access code if your server requires one.
-7. Open a sample or ask a question.
+6. Open a sample primer.
+7. Use the web client to connect your model API and generate new primers.
 
 ## Physical iPhone
 
@@ -26,21 +28,22 @@ Follow the [local network instructions](docs/device-development.md) to connect y
 
 Use HTTPS for hosted backends.
 The app rejects remote HTTP addresses.
-API keys stay on the backend.
+The native client currently lacks model connection controls.
+The public backend requires a connected user API for generation and revisions.
 The app shares cookies across requests and app launches.
 Safari and the app maintain separate cookie stores.
 The project does not synchronize profiles between devices.
 
 ## Included
 
-- Zero-shot topic and question prompts.
-- Generation progress and pending-job recovery after relaunch.
 - Private primer library and complete native structured reader.
 - Comparison tables, process diagrams, expandable explanations, and optional reasoning checks.
 - Evidence excerpts, source links, and provenance.
 - Optional feedback with idempotent submission.
 - Editable teaching profile, saved learning notes, and profile reset.
-- Revision requests that preserve the original primer.
+
+The existing generation controls cannot connect a provider through this native release.
+Connecting through Safari does not connect the native client's separate anonymous session.
 
 ## Validation
 

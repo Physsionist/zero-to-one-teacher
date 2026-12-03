@@ -1,7 +1,15 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { blockText, normalizeAnchorText } from '../shared/review';
 import type { Comment, TeachingSkill } from '../shared/schema';
 import { testServices } from './test-services';
+
+vi.mock('../core/screening', async importOriginal => ({
+  ...await importOriginal<typeof import('../core/screening')>(),
+  screenRequest: vi.fn(async () => ({ decision: 'allow', message: 'Synthetic technical request accepted.' })),
+}));
+
+beforeEach(() => vi.clearAllMocks());
+const connection = { provider: 'openai', model: 'gpt-4.1-mini', apiKey: 'synthetic-reader-api-key' };
 
 const close: (() => void)[] = [];
 afterEach(() => { for (const cleanup of close.splice(0)) cleanup(); });
@@ -110,7 +118,7 @@ describe('private anchored comments', () => {
     const anchor = { targetId: 'title', endTargetId: 'subtitle', quote, startOffset: 0, endOffset: quote.length };
     const comment = (await context.first(path, 'POST', { ...context.input, idempotencyKey: 'document-selection-refinement', anchor })).value.comment as Comment;
     expect((await context.first(path)).value.comments).toContainEqual(savedLegacy);
-    await context.first('/api/unlock', 'POST', { code: context.services.config.accessCode });
+    expect((await context.first('/api/model-connection', 'PUT', connection)).status).toBe(200);
     const refinement = { query: context.guide.query, mode: 'live', parentGuideId: context.guide.id, commentIds: [comment.id, savedLegacy.id] };
     expect((await context.first('/api/guides', 'POST', { ...refinement, parentGuideId: undefined })).status).toBe(400);
     expect((await context.first('/api/guides', 'POST', { ...refinement, commentIds: [comment.id, comment.id] })).status).toBe(400);
@@ -130,7 +138,7 @@ describe('private anchored comments', () => {
   it('accepts remembered praise for preservation and requires direction for unremembered praise', async () => {
     const context = await fixture();
     const comment = (await context.first(`/api/guides/${context.guide.id}/comments`, 'POST', { ...context.input, kind: 'praise' })).value.comment;
-    await context.first('/api/unlock', 'POST', { code: context.services.config.accessCode });
+    expect((await context.first('/api/model-connection', 'PUT', connection)).status).toBe(200);
     const refinement = { query: context.guide.query, mode: 'live', parentGuideId: context.guide.id, commentIds: [comment.id] };
     const remembered = await context.first('/api/guides', 'POST', refinement);
     expect(remembered.status).toBe(202);
@@ -150,14 +158,17 @@ describe('teaching strategy controls and runtime capabilities', () => {
     context.sqlite.prepare('UPDATE profiles SET body = ? WHERE id = ?').run(JSON.stringify(profile), context.profileId);
     const configured = await context.first('/api/bootstrap');
     expect(configured.value.profile.teachingSkills).toEqual([]);
-    expect(configured.value.capabilities).toMatchObject({ imageGeneration: false, diagrams: true, liveGeneration: true });
+    expect(configured.value.capabilities).toMatchObject({ imageGeneration: false, diagrams: true, liveGeneration: false });
+    expect(configured.value.modelConnection).toMatchObject({ available: true, connected: false });
     expect(configured.value.capabilities.limitations.join(' ')).toMatch(/no image generation tool/i);
+    expect((await context.first('/api/model-connection', 'PUT', connection)).status).toBe(200);
     context.services.config.apiKey = undefined;
     const limited = await context.first('/api/bootstrap');
-    expect(limited.value.liveAvailable).toBe(false); expect(limited.value.capabilities.liveGeneration).toBe(false);
+    expect(limited.value.liveAvailable).toBe(true); expect(limited.value.capabilities.liveGeneration).toBe(true);
+    expect(limited.value.capabilities.imageGeneration).toBe(false);
     context.services.config.apiKey = 'synthetic-api-key'; context.services.config.model = '';
-    expect((await context.first('/api/bootstrap')).value.liveAvailable).toBe(false);
-    expect((await context.first('/api/guides', 'POST', { query: 'LLM inference', mode: 'live' })).status).toBe(503);
+    expect((await context.first('/api/bootstrap')).value.liveAvailable).toBe(true);
+    expect((await context.second('/api/guides', 'POST', { query: 'LLM inference', mode: 'live' })).status).toBe(409);
   });
 
   it('removes only an owned teaching strategy and keeps comment deletion separate from memory reset', async () => {

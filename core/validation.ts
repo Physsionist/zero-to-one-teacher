@@ -1,7 +1,7 @@
 import { GuideSchema, type CreateGuide, type Guide, type LearningPlan, type Source } from '../shared/schema';
 import { tokenizeMath, validateMathText } from '../shared/math';
 
-export const HARNESS_VERSION = '0.3.0';
+export const HARNESS_VERSION = '0.4.0';
 
 function words(text: string): number { return text.trim().split(/\s+/).filter(Boolean).length; }
 

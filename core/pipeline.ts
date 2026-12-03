@@ -15,6 +15,7 @@ import { assertGuide, guideTextFields, HARNESS_VERSION, validateGuide } from './
 export interface PipelineConfig {
   apiKey: string;
   model: string;
+  provider?: 'openai' | 'openrouter';
   accessCode?: string;
   baseURL?: string;
   openAlexApiKey?: string;
@@ -106,14 +107,19 @@ async function runSpecialist<T>({ role, prompt, schema, config, tools = [], maxC
   }, { name: 'submit_result', description: `Submit the ${role} result using this exact schema. Repair any returned validation issues. After acceptance, finish immediately.`, schema });
   const skills = selectedSkills(role, profile, topic);
   const capabilities = getCapabilities(config);
-  const reasoningEffort = role === 'reviewer' ? config.reviewReasoningEffort ?? config.reasoningEffort : config.reasoningEffort;
+  const reasoningEffort = config.provider === 'openrouter' ? undefined
+    : role === 'reviewer' ? config.reviewReasoningEffort ?? config.reasoningEffort : config.reasoningEffort;
   const model = new ChatOpenAI({
     apiKey: config.apiKey, model: config.model,
     configuration: config.baseURL ? { baseURL: config.baseURL } : undefined,
     maxTokens, maxRetries: 0, timeout: 90_000,
     useResponsesApi: config.useResponsesApi,
     // Keep provider response storage disabled while replaying opaque reasoning items.
-    ...(config.useResponsesApi ? { zdrEnabled: true, modelKwargs: { include: ['reasoning.encrypted_content'] } } : {}),
+    ...(config.provider === 'openrouter'
+      ? { modelKwargs: { store: false, provider: { require_parameters: true, data_collection: 'deny' } } }
+      : config.useResponsesApi
+        ? { zdrEnabled: true, modelKwargs: { store: false, include: ['reasoning.encrypted_content'] } }
+        : { modelKwargs: { store: false } }),
     ...(reasoningEffort ? { reasoning: { effort: reasoningEffort } } : {}),
   });
   const agent = createDeepAgent({

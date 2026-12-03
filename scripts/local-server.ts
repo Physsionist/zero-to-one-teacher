@@ -5,7 +5,7 @@ import { resolve, dirname } from 'node:path';
 import { handleAPI } from '../worker/api';
 import { runJob } from '../worker/runner';
 import type { Database, Query, QueryResult, Services } from '../worker/services';
-import { parseReasoningEffort } from '../worker/services';
+import { randomBytes } from 'node:crypto';
 
 const root = resolve('.cache/local');
 await mkdir(root, { recursive: true });
@@ -45,6 +45,16 @@ function artifactPath(key: string) {
   if (!/^[a-zA-Z0-9_./-]+$/.test(key) || key.includes('..')) throw new Error('Invalid artifact key');
   return resolve(root, 'artifacts', key);
 }
+const encryptionKeyPath = resolve(root, 'model-credential-key');
+const credentialEncryptionKey = process.env.MODEL_CREDENTIAL_ENCRYPTION_KEY ?? await (async () => {
+  try { return (await readFile(encryptionKeyPath, 'utf8')).trim(); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    const key = randomBytes(32).toString('base64');
+    await writeFile(encryptionKeyPath, key, { mode: 0o600, flag: 'wx' });
+    return key;
+  }
+})();
 const services: Services = {
   db,
   artifacts: {
@@ -54,11 +64,8 @@ const services: Services = {
       const temporary = `${path}.${crypto.randomUUID()}.tmp`; await writeFile(temporary, value, { mode: 0o600 }); await rename(temporary, path);
     },
   },
-  config: { apiKey: process.env.OPENAI_API_KEY, model: process.env.OPENAI_MODEL ?? 'gpt-5.4', baseURL: process.env.OPENAI_BASE_URL,
-    reasoningEffort: parseReasoningEffort(process.env.OPENAI_REASONING_EFFORT),
-    reviewReasoningEffort: parseReasoningEffort(process.env.OPENAI_REVIEW_REASONING_EFFORT),
-    useResponsesApi: process.env.OPENAI_USE_RESPONSES_API === 'true',
-    accessCode: process.env.ACCESS_CODE, dailyLiveLimit: Math.max(1, Math.min(100, Number(process.env.DAILY_LIVE_LIMIT) || 10)),
+  config: { model: '', credentialEncryptionKey,
+    dailyLiveLimit: Math.max(1, Math.min(100, Number(process.env.DAILY_LIVE_LIMIT) || 10)),
     trustedOrigins: ['http://127.0.0.1:5173', 'http://localhost:5173'] },
   async enqueue(jobId) { setImmediate(() => { void runJob(jobId, services, async (_name, action) => action()).catch(() => {}); }); },
   async reportFailure(jobId, error) {

@@ -26,7 +26,7 @@ export function testServices() {
       },
     },
     artifacts: { get: vi.fn(async key => artifacts.get(key) ?? null), put: vi.fn(async (key, value) => { artifacts.set(key, value); }) },
-    config: { apiKey: 'synthetic-api-key', accessCode: 'synthetic-access-code', model: 'synthetic-model', dailyLiveLimit: 10 },
+    config: { apiKey: 'synthetic-api-key', accessCode: 'synthetic-access-code', model: 'synthetic-model', credentialEncryptionKey: btoa('s'.repeat(32)), dailyLiveLimit: 10 },
     enqueue: vi.fn(async () => {}), reportFailure: vi.fn(async () => {}),
   };
   function client() {

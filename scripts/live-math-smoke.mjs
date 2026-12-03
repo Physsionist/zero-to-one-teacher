@@ -5,9 +5,9 @@ import { guideTextFields, validateGuide } from '../core/validation.ts';
 
 const base = process.env.TEST_BASE_URL ?? 'http://127.0.0.1:5173';
 let cookie = '';
-async function call(path, data) {
+async function call(path, data, method = data ? 'POST' : 'GET') {
   const response = await fetch(new URL(path, base), {
-    method: data ? 'POST' : 'GET', headers: { 'content-type': 'application/json', cookie },
+    method, headers: { 'content-type': 'application/json', cookie },
     body: data ? JSON.stringify(data) : undefined, signal: AbortSignal.timeout(30_000),
   });
   const next = response.headers.get('set-cookie');
@@ -32,7 +32,8 @@ async function waitForGuide(jobId) {
 }
 
 await call('/api/bootstrap');
-await call('/api/unlock', { code: process.env.ACCESS_CODE });
+if (!process.env.OPENAI_API_KEY || !process.env.OPENAI_MODEL) throw new Error('Set your OPENAI_API_KEY and OPENAI_MODEL for this paid live check.');
+await call('/api/model-connection', { provider: 'openai', apiKey: process.env.OPENAI_API_KEY, model: process.env.OPENAI_MODEL }, 'PUT');
 const sampleJob = await call('/api/guides', { query: 'Entropy', minutes: 25, mode: 'sample' });
 const parent = await waitForGuide(sampleJob.jobId);
 const request = {

@@ -281,7 +281,7 @@ export function PrimerReviewPanel() {
           <div className="comment-actions"><button type="button" disabled={disabled || Boolean(draft?.text.trim())} onClick={() => context.edit(comment)}>Edit</button><button type="button" disabled={disabled} onClick={() => void context.remove(comment.id)}>Delete</button></div>
         </li>)}</ol>}
       </div>
-      <footer className="primer-review-footer"><span>{selected.length} / 12 comments selected</span><button type="button" className="primary-button" disabled={disabled || !actionable || !liveAvailable || Boolean(draft?.text.trim())} onClick={() => void context.revise()}>{creating ? 'Starting…' : 'Apply selected comments'}</button><p>{draft?.text.trim() ? 'Save or cancel your current comment first.' : !liveAvailable ? 'You can save comments. Updating a primer needs live generation.' : 'A revision creates a new primer. Your original stays in your library.'}</p></footer>
+      <footer className="primer-review-footer"><span>{selected.length} / 12 comments selected</span><button type="button" className="primary-button" disabled={disabled || !actionable || Boolean(draft?.text.trim())} onClick={() => void context.revise()}>{creating ? 'Starting…' : liveAvailable ? 'Apply selected comments' : 'Connect a model to apply comments'}</button><p>{draft?.text.trim() ? 'Save or cancel your current comment first.' : !liveAvailable ? 'Your comments stay saved. Connect your model to create a revised primer.' : 'A revision creates a new primer. Your original stays in your library.'}</p></footer>
     </section>
   </>;
 }

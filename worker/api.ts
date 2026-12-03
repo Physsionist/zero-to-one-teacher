@@ -3,17 +3,15 @@ import { CommentSchema, CreateCommentSchema, CreateGuideSchema, FeedbackSchema, 
 import { assertCommentAnchor } from '../shared/review';
 import { getCapabilities } from '../shared/capabilities';
 import { applyFeedback } from '../core/adaptation';
+import { screenRequest, screenRequestText } from '../core/screening';
+import { ModelConnectionInputSchema } from '../shared/models';
+import { buildModelConfig, disconnectConnection, getConnectionStatus, resolveSessionModel, saveConnection } from './model-connection';
 import { samples, getSample } from '../core/sample';
 import { HttpError, one, publicJob, readGuide, readProfile, type JobRow, type Services } from './services';
 
 const now = () => new Date().toISOString();
 const expiry = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
 const hash = async (value: string) => new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value)));
-async function secureEqual(a: string, b: string) {
-  const [x, y] = await Promise.all([hash(a), hash(b)]);
-  let difference = 0; for (let i = 0; i < x.length; i++) difference |= x[i] ^ y[i];
-  return difference === 0;
-}
 const hashToken = async (token: string) => [...await hash(token)].map(n => n.toString(16).padStart(2, '0')).join('');
 
 async function body(request: Request): Promise<unknown> {
@@ -60,7 +58,7 @@ export async function handleAPI(request: Request, services: Services): Promise<R
   const url = new URL(request.url);
   const headers = new Headers({ 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
   try {
-    if (!['GET', 'HEAD', 'POST', 'PATCH', 'DELETE'].includes(request.method)) throw new HttpError(405, 'Method not supported.');
+    if (!['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method)) throw new HttpError(405, 'Method not supported.');
     if (!['GET', 'HEAD'].includes(request.method)) {
       const origin = request.headers.get('origin');
       const allowedOrigin = !origin || origin === url.origin || services.config.trustedOrigins?.includes(origin);
@@ -72,18 +70,40 @@ export async function handleAPI(request: Request, services: Services): Promise<R
     const respond = (value: unknown, status = 200) => Response.json(value, { status, headers });
     if (url.pathname === '/api/bootstrap' && request.method === 'GET') {
       const guides = await services.db.query<GuideSummary>({ sql: 'SELECT id, title, subtitle, minutes, created_at AS createdAt, mode FROM guides WHERE profile_id = ? ORDER BY created_at DESC LIMIT 100', params: [user.profileId] });
+      const modelConnection = await getConnectionStatus(services, user.tokenHash, user.profileId);
+      const capabilities = getCapabilities({ model: modelConnection.model, apiKey: modelConnection.connected ? 'connected' : undefined });
       return respond({ profile: await readProfile(services, user.profileId), guides: guides.rows,
-        liveAvailable: getCapabilities(services.config).liveGeneration, capabilities: getCapabilities(services.config), unlocked: user.unlocked, samples });
+        liveAvailable: modelConnection.connected, capabilities, unlocked: modelConnection.connected, modelConnection, samples });
+    }
+    if (url.pathname === '/api/model-connection') {
+      if (request.method === 'GET') return respond(await getConnectionStatus(services, user.tokenHash, user.profileId));
+      if (request.method === 'DELETE') {
+        await disconnectConnection(services, user.tokenHash, user.profileId);
+        return respond(await getConnectionStatus(services, user.tokenHash, user.profileId));
+      }
+      if (request.method === 'PUT') {
+        const input = ModelConnectionInputSchema.parse(await body(request));
+        const status = await getConnectionStatus(services, user.tokenHash, user.profileId);
+        if (!status.available) throw new HttpError(503, 'Model connections are temporarily unavailable. You can still read sample primers.');
+        const running = await one<{ count: number }>(services, `SELECT count(*) AS count FROM jobs j
+          JOIN job_model_connections m ON m.job_id = j.id JOIN model_connections c ON c.id = m.connection_id
+          WHERE c.session_hash = ? AND c.profile_id = ? AND j.status NOT IN ('ready', 'failed', 'cancelled')`, [user.tokenHash, user.profileId]);
+        if (running?.count) throw new HttpError(409, 'Wait for your current primer or disconnect before changing models.');
+        const addressHash = await hashToken(request.headers.get('cf-connecting-ip') ?? 'local-development');
+        await spendQuota(services, `model-connect:address:${addressHash}:${now().slice(0, 13)}`, 30);
+        await spendQuota(services, `model-connect:${user.profileId}:${now().slice(0, 13)}`, 10);
+        try {
+          const probe = await screenRequest(CreateGuideSchema.parse({ query: 'How do rainbows form?' }), buildModelConfig(input));
+          if (probe.decision !== 'allow') throw new Error('Model connection verification failed.');
+        } catch {
+          throw new HttpError(400, 'The model connection check failed. Check your provider, model, key, available credits, and tool-calling support.');
+        }
+        return respond(await saveConnection(services, user.tokenHash, user.profileId, input));
+      }
+      throw new HttpError(405, 'Method not supported.');
     }
     if (url.pathname === '/api/unlock' && request.method === 'POST') {
-      await spendQuota(services, `unlock:global:${now().slice(0, 13)}`, 100);
-      const addressHash = await hashToken(request.headers.get('cf-connecting-ip') ?? 'local-development');
-      await spendQuota(services, `unlock:address:${addressHash}:${now().slice(0, 13)}`, 30);
-      await spendQuota(services, `unlock:${user.profileId}:${now().slice(0, 13)}`, 10);
-      const input = z.object({ code: z.string().min(1).max(200) }).parse(await body(request));
-      if (!services.config.accessCode || !await secureEqual(input.code, services.config.accessCode)) throw new HttpError(403, 'That access code did not match.');
-      await services.db.query({ sql: 'UPDATE sessions SET unlocked = 1 WHERE token_hash = ?', params: [user.tokenHash] });
-      return respond({ unlocked: true });
+      throw new HttpError(410, 'Access codes are no longer used. Connect your own model in Model settings.');
     }
     if (url.pathname === '/api/profile' && ['PATCH', 'DELETE'].includes(request.method)) {
       const update = request.method === 'PATCH' ? ProfileUpdateSchema.parse(await body(request)) : null;
@@ -167,20 +187,33 @@ export async function handleAPI(request: Request, services: Services): Promise<R
       }
       const profile = await readProfile(services, user.profileId);
       if (input.mode === 'sample' && !getSample(input.query, profile)) throw new HttpError(400, 'Choose an available sample lesson. Custom topics require live generation.');
+      let connectionId: string | undefined;
       if (input.mode === 'live') {
-        if (!getCapabilities(services.config).liveGeneration) throw new HttpError(503, 'Live generation is not configured. You can explore a sample lesson.');
-        if (!user.unlocked) throw new HttpError(403, 'Enter the preview access code to generate a personal guide.');
+        const preliminary = screenRequestText(input, { parentGuide, comments });
+        if (preliminary) throw new HttpError(400, preliminary.message);
+        const connection = await resolveSessionModel(services, user.tokenHash, user.profileId);
+        connectionId = connection.connectionId;
         const active = await one<{ count: number }>(services, "SELECT count(*) AS count FROM jobs WHERE profile_id = ? AND status NOT IN ('ready', 'failed', 'cancelled')", [user.profileId]);
         if ((active?.count ?? 0) >= 2) throw new HttpError(429, 'Two guides are already being prepared. Please wait for one to finish.');
         await spendQuota(services, `live:global:${now().slice(0, 10)}`, services.config.dailyLiveLimit);
         await spendQuota(services, `live:${user.profileId}:${now().slice(0, 10)}`, services.config.dailyLiveLimit);
       } else await spendQuota(services, `sample:${user.profileId}:${now().slice(0, 10)}`, 50);
       const id = crypto.randomUUID(); const time = now();
-      const admitted = await services.db.query({ sql: `INSERT INTO jobs (id, profile_id, input, profile_snapshot, comments_snapshot, status, message, created_at, updated_at)
-        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ? = 'sample' OR
-        (SELECT count(*) FROM jobs WHERE profile_id = ? AND status NOT IN ('ready', 'failed', 'cancelled')) < 2`,
-        params: [id, user.profileId, JSON.stringify(input), JSON.stringify(profile), JSON.stringify(comments), 'queued', 'Your guide is queued.', time, time, input.mode, user.profileId] });
-      if (!admitted.changes) throw new HttpError(429, 'Two guides are already being prepared. Please wait for one to finish.');
+      const admission = await services.db.transaction([{ sql: `INSERT INTO jobs (id, profile_id, input, profile_snapshot, comments_snapshot, status, message, created_at, updated_at)
+        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ? = 'sample' OR (
+        (SELECT count(*) FROM jobs WHERE profile_id = ? AND status NOT IN ('ready', 'failed', 'cancelled')) < 2
+        AND EXISTS (SELECT 1 FROM model_connections WHERE id = ? AND session_hash = ? AND profile_id = ? AND expires_at > ?))`,
+        params: [id, user.profileId, JSON.stringify(input), JSON.stringify(profile), JSON.stringify(comments), 'queued', 'Your guide is queued.', time, time, input.mode, user.profileId, connectionId ?? null, user.tokenHash, user.profileId, time] }, ...(connectionId ? [{
+          sql: 'INSERT INTO job_model_connections (job_id, connection_id, profile_id) SELECT id, ?, profile_id FROM jobs WHERE id = ? AND profile_id = ?',
+          params: [connectionId, id, user.profileId],
+        }] : [])]);
+      if (!admission[0].changes) {
+        if (connectionId) {
+          const latest = await resolveSessionModel(services, user.tokenHash, user.profileId);
+          if (latest.connectionId !== connectionId) throw new HttpError(409, 'Your model connection changed. Submit your question again.');
+        }
+        throw new HttpError(429, 'Two guides are already being prepared. Please wait for one to finish.');
+      }
       try { await services.enqueue(id); }
       catch { await services.db.query({ sql: "UPDATE jobs SET status = 'failed', message = ?, error = ? WHERE id = ?", params: ['The guide could not start.', 'Please try again.', id] }); throw new HttpError(503, 'The guide could not start. Please try again.'); }
       return respond({ jobId: id }, 202);

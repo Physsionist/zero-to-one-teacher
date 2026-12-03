@@ -2,11 +2,13 @@ import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { Block, Bootstrap, CreateGuide, Feedback, Guide, Job, Profile, Source } from '../shared/schema';
 import type { TeachingCapabilities } from '../shared/capabilities';
+import type { ConnectionStatus } from '../shared/models';
 import { api } from './api';
 import { PrimerComments, PrimerReviewPanel } from './primer-comments';
 import { CapabilityDetails, TeachingPreferences } from './teaching-preferences';
 import { exportPrimerPdf } from './primer-pdf';
 import { MathText } from './math-text';
+import { ModelConnection } from './model-connection';
 import './styles.css';
 
 type IconName = 'book' | 'plus' | 'clock' | 'chevron' | 'close' | 'menu' | 'person' | 'source' | 'check' | 'spark' | 'info' | 'lock';
@@ -33,7 +35,7 @@ function Brand({ compact = false }: { compact?: boolean }) {
 function date(value: string) { const d = new Date(value); return Number.isNaN(d.valueOf()) ? value : new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', year: 'numeric' }).format(d); }
 function sessionSet(id?: string) { try { id ? sessionStorage.setItem('first-principles-guide', id) : sessionStorage.removeItem('first-principles-guide'); } catch { /* Reading works without browser storage. */ } }
 function sessionGet() { try { return sessionStorage.getItem('first-principles-guide'); } catch { return null; } }
-type Modal = 'profile' | 'sources' | 'unlock' | null;
+type Modal = 'profile' | 'sources' | 'model' | null;
 
 function App() {
   const [bootstrap, setBootstrap] = useState<Bootstrap | null>(null);
@@ -46,6 +48,8 @@ function App() {
   const [sourceId, setSourceId] = useState<string | undefined>();
   const [mobileNav, setMobileNav] = useState(false);
   const [pendingRequest, setPendingRequest] = useState<CreateGuide | null>(null);
+  const pendingRequestRef = useRef<CreateGuide | null>(null);
+  const updatePendingRequest = (request: CreateGuide | null) => { pendingRequestRef.current = request; setPendingRequest(request); };
   const [query, setQuery] = useState('');
   const [minutes, setMinutes] = useState(25);
   const [followup, setFollowup] = useState('');
@@ -71,8 +75,8 @@ function App() {
     })();
     return () => { alive = false; };
   }, []);
-  const createGuide = async (request: CreateGuide, unlocked = false) => {
-    if (request.mode === 'live' && bootstrap && !bootstrap.unlocked && !unlocked) { setPendingRequest(request); setModal('unlock'); return; }
+  const createGuide = async (request: CreateGuide, connected = false) => {
+    if (request.mode === 'live' && !bootstrap?.liveAvailable && !connected) { updatePendingRequest(request); setModal('model'); return; }
     setCreating(true); setError('');
     try {
       const result = await api<{ jobId: string }>('/api/guides', { method: 'POST', body: JSON.stringify(request) });
@@ -102,6 +106,23 @@ function App() {
   const profileUpdated = (profile: Profile) => setBootstrap(current => current ? { ...current, profile } : current);
   const openSources = (id?: string) => { setSourceId(id); setModal('sources'); };
   const liveAvailable = Boolean(bootstrap?.liveAvailable);
+  const modelConnection = bootstrap?.modelConnection;
+  useEffect(() => {
+    if (!modelConnection?.connected || !modelConnection.expiresAt) return;
+    const remaining = Date.parse(modelConnection.expiresAt) - Date.now();
+    if (!Number.isFinite(remaining)) return;
+    const expire = () => setBootstrap(current => current ? { ...current, liveAvailable: false, modelConnection: { available: current.modelConnection?.available ?? false, connected: false } } : current);
+    if (remaining <= 0) { expire(); return; }
+    const timer = window.setTimeout(expire, Math.min(remaining, 2_147_483_647));
+    return () => window.clearTimeout(timer);
+  }, [modelConnection?.connected, modelConnection?.expiresAt]);
+  const connectionChanged = async (next: ConnectionStatus) => {
+    setBootstrap(current => current ? { ...current, modelConnection: next, liveAvailable: next.connected } : current);
+    if (next.connected && pendingRequestRef.current) {
+      const request = pendingRequestRef.current; updatePendingRequest(null); setModal(null);
+      await createGuide(request, true);
+    }
+  };
   const hasActiveJob = job && !['ready', 'failed', 'cancelled'].includes(job.status);
   return <>
     <a className="skip-link" href="#main">Skip to content</a>
@@ -118,19 +139,20 @@ function App() {
       <div className="sidebar-bottom"><div className="sidebar-note"><span className="status-dot" />{liveAvailable ? 'A space for better questions' : 'Explore the sample library'}</div><button className="profile-button" onClick={() => setModal('profile')} disabled={!bootstrap}><span className="avatar"><Icon name="person" size={18} /></span><span>Your learning profile<small>Shaped around you</small></span></button></div>
     </aside>
     <div className="workspace">
-      <header className="topbar"><button className="icon-button mobile-menu" aria-label="Open navigation" onClick={() => setMobileNav(true)}><Icon name="menu" /></button><div className="mobile-brand"><Brand compact /></div><div className="breadcrumb"><span>YOUR LEARNING SPACE</span>{guide && <><span className="slash">/</span><span className="crumb-title"><MathText text={guide.title} /></span></>}</div><div className="topbar-right">{guide ? <button className="quiet-button" onClick={() => openSources()}><Icon name="source" size={17} /><span>{guide.sources.length} sources</span></button> : <span className="topbar-caption"><span className="status-dot" />Curiosity, with direction.</span>}</div></header>
+      <header className="topbar"><button className="icon-button mobile-menu" aria-label="Open navigation" onClick={() => setMobileNav(true)}><Icon name="menu" /></button><div className="mobile-brand"><Brand compact /></div><div className="breadcrumb"><span>YOUR LEARNING SPACE</span>{guide && <><span className="slash">/</span><span className="crumb-title"><MathText text={guide.title} /></span></>}</div><div className="topbar-right">{guide && <button className="quiet-button" onClick={() => openSources()} aria-label={`Inspect ${guide.sources.length} sources`}><Icon name="source" size={17} /><span>{guide.sources.length} sources</span></button>}<button className={`model-settings ${modelConnection?.connected ? 'is-connected' : ''}`} type="button" aria-label="Model settings" disabled={!bootstrap} onClick={() => { updatePendingRequest(null); setModal('model'); }}><span className="status-dot" /><span className="model-settings-long">Model settings</span><span className="model-settings-short">Model</span></button></div></header>
       <main id="main" tabIndex={-1}>
         {error && <div role="alert" className="error-banner"><Icon name="info" /><span>{error}</span>{!bootstrap && <button className="text-button" onClick={() => void retryBootstrap()}>Try again</button>}<button className="icon-button" onClick={() => setError('')} aria-label="Dismiss error"><Icon name="close" size={17} /></button></div>}
         {loading ? <div className="page-loading" role="status"><span className="spinner" /><p>Opening your learning space…</p></div> : hasActiveJob || (job && ['failed', 'cancelled'].includes(job.status)) ? <JobView job={job!} onBack={() => { setJob(null); home(); }} onRefresh={() => { setJob(null); void refreshBootstrap().catch(e => setError(e.message)); }} /> : guide ? <>
           <GuideReader key={guide.id} guide={guide} onSource={openSources} onProfile={() => setModal('profile')} onProfileUpdate={profileUpdated} liveAvailable={liveAvailable} creating={creating} capabilities={bootstrap?.capabilities} onRevise={createGuide} />
-          <div className="followup-wrap no-print"><form className="followup-form" onSubmit={e => { e.preventDefault(); if (followup.trim().length >= 3) void createGuide({ query: guide.query, minutes: guide.minutes, mode: 'live', parentGuideId: guide.id, instruction: followup.trim() }); }}><label htmlFor="followup"><Icon name="spark" size={19} />Make it click.</label><p>Ask for another example, a clearer explanation, or a different perspective.</p><div className="followup-input"><input id="followup" value={followup} onChange={e => setFollowup(e.target.value)} maxLength={1000} placeholder="Help me understand…" disabled={!liveAvailable || creating} /><button className="primary-button refine-button" type="submit" disabled={!liveAvailable || creating || followup.trim().length < 3}>{creating ? 'Starting…' : 'Refine primer'}</button></div>{!liveAvailable && <p className="field-note">Follow-up generation becomes available when an OpenAI API key is configured on the server.</p>}</form></div>
+          <div className="followup-wrap no-print"><form className="followup-form" onSubmit={e => { e.preventDefault(); if (followup.trim().length >= 3) void createGuide({ query: guide.query, minutes: guide.minutes, mode: 'live', parentGuideId: guide.id, instruction: followup.trim() }); }}><label htmlFor="followup"><Icon name="spark" size={19} />Make it click.</label><p>Ask for another example, a clearer explanation, or a different perspective.</p><div className="followup-input"><input id="followup" value={followup} onChange={e => setFollowup(e.target.value)} maxLength={1000} placeholder="Help me understand…" disabled={creating} /><button className="primary-button refine-button" type="submit" disabled={creating || followup.trim().length < 3}>{creating ? 'Starting…' : 'Refine primer'}</button></div>{!liveAvailable && <p className="field-note">Connect your model to revise this primer. You can save comments without a connection.</p>}</form></div>
         </> : <div className="home-page">
           <div className="home-intro"><span className="eyebrow"><span className="tiny-line" />FOLLOW YOUR CURIOSITY</span><h1>A little more<br /><em>understanding.</em></h1><p>One question. A thoughtful primer.<br />A mental model you can take with you.</p></div>
-          <form className="question-card" onSubmit={e => { e.preventDefault(); if (query.trim().length >= 3 && liveAvailable) void createGuide({ query: query.trim(), minutes, mode: 'live' }); }}>
-            <label className="sr-only" htmlFor="topic">What do you want to learn about?</label><textarea id="topic" placeholder="What do you want to learn about?" value={query} onChange={e => setQuery(e.target.value)} maxLength={1000} rows={3} />
-            <div className="question-footer"><label className="time-select" htmlFor="reading-time"><Icon name="clock" size={17} /><select id="reading-time" value={minutes} onChange={e => setMinutes(Number(e.target.value))}><option value={15}>15 min</option><option value={25}>25 min</option><option value={30}>30 min</option></select><span>reading time</span></label><button type="submit" className="primary-button" disabled={creating || query.trim().length < 3 || !liveAvailable}>{creating ? 'Starting…' : 'Build my primer'}</button></div>
+          <form className="question-card" onSubmit={e => { e.preventDefault(); if (query.trim().length >= 3) void createGuide({ query: query.trim(), minutes, mode: 'live' }); }}>
+            <label className="sr-only" htmlFor="topic">What do you want to learn about?</label><textarea id="topic" placeholder="What do you want to learn about?" value={query} onChange={e => setQuery(e.target.value)} maxLength={1000} rows={3} aria-describedby="request-scope" />
+            <div className="question-footer"><label className="time-select" htmlFor="reading-time"><Icon name="clock" size={17} /><select id="reading-time" value={minutes} onChange={e => setMinutes(Number(e.target.value))}><option value={15}>15 min</option><option value={25}>25 min</option><option value={30}>30 min</option></select><span>reading time</span></label><button type="submit" className="primary-button" disabled={creating || query.trim().length < 3}>{creating ? 'Starting…' : 'Build my primer'}</button></div>
           </form>
-          <div className="input-note"><Icon name={liveAvailable ? 'spark' : 'info'} size={15} /><span>{liveAvailable ? 'Start anywhere. We’ll introduce the background as we go.' : 'Live generation isn’t configured yet. Explore a complete sample below.'}</span></div>
+          <div className="input-note" id="request-scope"><Icon name="info" size={15} /><span>Teacher accepts technical and scientific learning requests. Each request passes screening before research begins.</span></div>
+          {!liveAvailable && <div className="connection-prompt"><p>Use your own model account for new primers.<br />Your provider bills you for model calls.</p><button className="text-button" type="button" onClick={() => { updatePendingRequest(null); setModal('model'); }}>Connect my model</button></div>}
           <section className="sample-section" aria-labelledby="sample-heading"><div className="section-label"><h2 id="sample-heading">A few places to begin</h2><span>CURATED SAMPLES</span></div><div className="sample-grid">{bootstrap?.samples.map((sample, i) => <button className="sample-card" key={sample.id} onClick={() => void createGuide({ query: sample.query, minutes: 25, mode: 'sample' })} disabled={creating}><span className={`sample-glyph glyph-${i % 3}`} aria-hidden="true">{i % 3 === 0 ? <span className="orbit"><i /><i /></span> : i % 3 === 1 ? <span className="steps-glyph"><i /><i /><i /></span> : <span className="nodes-glyph"><i /><i /><i /></span>}</span><span className="sample-title">{sample.title}</span><span className="sample-description">{sample.description}</span><span className="sample-link">Explore primer</span></button>)}</div><p className="sample-note">Samples are fixed, curated guides. Their sources and research dates are listed inside.</p></section>
           <CapabilityDetails capabilities={bootstrap?.capabilities} /><div className="home-footnote"><span className="footnote-mark">✳</span><p>Built for understanding, beyond collecting facts.<br /><span>Clear explanations. Connected ideas. Sources you can inspect.</span></p></div>
         </div>}
@@ -139,12 +161,12 @@ function App() {
     </div>
     {modal === 'profile' && bootstrap && <ModalFrame title="Your learning profile" onClose={() => setModal(null)}><ProfileEditor profile={bootstrap.profile} onSave={profileUpdated} /></ModalFrame>}
     {modal === 'sources' && guide && <ModalFrame title="Follow the evidence" onClose={() => setModal(null)} wide><Sources guide={guide} selectedId={sourceId} /></ModalFrame>}
-    {modal === 'unlock' && <ModalFrame title="Unlock live learning" onClose={() => { setModal(null); setPendingRequest(null); }}><Unlock onUnlock={async () => { setBootstrap(current => current ? { ...current, unlocked: true } : current); setModal(null); const request = pendingRequest; setPendingRequest(null); if (request) await createGuide(request, true); }} /></ModalFrame>}
+    {modal === 'model' && <ModalFrame title="Your model connection" onClose={() => { setModal(null); updatePendingRequest(null); }}><ModelConnection connection={modelConnection} pendingRequest={Boolean(pendingRequest)} onChange={connectionChanged} /></ModalFrame>}
   </>;
 }
 
 function JobView({ job, onBack, onRefresh }: { job: Job; onBack: () => void; onRefresh: () => void }) {
-  const stages = [{ id: 'planning', title: 'Find the right starting point', text: 'Scope the question and connect the prerequisites.' }, { id: 'researching', title: 'Follow the evidence', text: 'Find sources and distinguish findings from assumptions.' }, { id: 'writing', title: 'Build the mental model', text: 'Connect the explanation, examples, and visuals.' }, { id: 'reviewing', title: 'Check the explanation', text: 'Review the evidence and the learning sequence.' }];
+  const stages = [{ id: 'screening', title: 'Check the learning request', text: 'Check for a clear, legitimate technical or scientific learning goal.' }, { id: 'planning', title: 'Find the right starting point', text: 'Scope the question and connect the prerequisites.' }, { id: 'researching', title: 'Follow the evidence', text: 'Find sources and distinguish findings from assumptions.' }, { id: 'writing', title: 'Build the mental model', text: 'Connect the explanation, examples, and visuals.' }, { id: 'reviewing', title: 'Check the explanation', text: 'Review the evidence and the learning sequence.' }];
   const index = stages.findIndex(item => item.id === job.status);
   const failed = job.status === 'failed' || job.status === 'cancelled';
   return <div className="job-page"><span className="eyebrow">A LITTLE THOUGHT GOES INTO THIS</span><h1>{failed ? 'Let’s try that again.' : 'Making the connections.'}</h1><p className="job-description">{failed ? job.error || job.message : 'Your primer is taking shape. Each stage has a purpose.'}</p><div className="job-stages" role="status" aria-live="polite">{stages.map((stage, i) => <div key={stage.id} className={`job-stage ${i === index ? 'current' : ''} ${index > i ? 'done' : ''}`}><span className="stage-marker">{index > i ? <Icon name="check" size={16} /> : i === index ? <span className="spinner" /> : i + 1}</span><div><h2>{stage.title}</h2><p>{stage.text}</p></div>{i === index && <span className="stage-active">In progress</span>}</div>)}</div><p className="job-message">{!failed && (job.status === 'queued' ? 'Your request is queued. We’ll show each stage as it starts.' : job.message)}</p>{failed ? <div className="job-actions"><button className="primary-button" onClick={onBack}>Back to your question</button><button className="text-button" onClick={() => { onRefresh(); onBack(); }}>Refresh library</button></div> : <p className="job-footnote"><Icon name="info" size={16} />Progress reflects the actual workflow. Research can take a few minutes.</p>}</div>;
@@ -251,11 +273,6 @@ function Sources({ guide, selectedId }: { guide: Guide; selectedId?: string }) {
 function ProfileEditor({ profile, onSave }: { profile: Profile; onSave: (profile: Profile) => void }) {
   const [draft, setDraft] = useState(profile); const [busy, setBusy] = useState(false); const [message, setMessage] = useState(''); const [error, setError] = useState(''); const [confirmReset, setConfirmReset] = useState(false);
   return <div className="profile-editor"><p className="modal-intro">A starting point, not a label. Tell us what helps, and change it whenever you like.</p><form onSubmit={async e => { e.preventDefault(); setBusy(true); setError(''); setMessage(''); try { const result = await api<{ profile: Profile }>('/api/profile', { method: 'PATCH', body: JSON.stringify({ background: draft.background, goals: draft.goals, presentation: draft.presentation, detail: draft.detail }) }); setDraft(result.profile); onSave(result.profile); setMessage('Your learning profile is saved.'); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } }}><label htmlFor="background">Your starting point</label><textarea id="background" rows={3} value={draft.background} onChange={e => setDraft(current => ({ ...current, background: e.target.value }))} maxLength={800} /><label htmlFor="goals">What are you working toward?<span>Optional</span></label><textarea id="goals" rows={2} value={draft.goals} onChange={e => setDraft(current => ({ ...current, goals: e.target.value }))} maxLength={800} placeholder="For example: reason about engineering tradeoffs with confidence." /><div className="profile-selects"><div><label htmlFor="presentation">Explanation style</label><select id="presentation" value={draft.presentation} onChange={e => setDraft(current => ({ ...current, presentation: e.target.value as Profile['presentation'] }))}><option value="balanced">A balanced mix</option><option value="visual">Visual explanations</option><option value="examples">Concrete examples</option><option value="mathematical">Mathematical explanations</option></select></div><div><label htmlFor="detail">Detail preference</label><select id="detail" value={draft.detail} onChange={e => setDraft(current => ({ ...current, detail: e.target.value as Profile['detail'] }))}><option value="concise">Concise</option><option value="balanced">Balanced</option><option value="deep">Deeper exploration</option></select></div></div><p className="field-note">These preferences guide the teaching plan. They don’t establish what you know.</p><div className="profile-memories"><h3>What you’ve told us<span>{draft.memories.length}</span></h3>{draft.memories.length ? <ul>{draft.memories.map(memory => <li key={memory.id}><strong>{memory.topic}</strong><p>{memory.observation}</p><small>{memory.source === 'feedback' ? 'From your feedback' : 'Explicit preference'} · {date(memory.createdAt)}</small></li>)}</ul> : <p>No feedback memories yet. Your guides still work from the starting point above.</p>}</div>{error && <p className="form-error" role="alert">{error}</p>}{message && <p className="form-success" role="status"><Icon name="check" size={16} />{message}</p>}<button className="primary-button profile-save" disabled={busy} type="submit">{busy ? 'Saving…' : 'Save my profile'}<Icon name="check" size={16} /></button></form><TeachingPreferences profile={draft} onSave={next => { setDraft(current => ({ ...current, teachingSkills: next.teachingSkills, version: next.version })); onSave(next); }} /><div className="profile-reset"><div><h3>Start fresh</h3><p>Reset preferences, inferred teaching preferences, and feedback memories. Your saved primers stay in your library.</p></div>{confirmReset ? <div className="reset-confirm"><span>Clear your profile?</span><button className="danger-button" disabled={busy} onClick={async () => { setBusy(true); setError(''); setMessage(''); try { const result = await api<{ profile: Profile }>('/api/profile', { method: 'DELETE' }); setDraft(result.profile); onSave(result.profile); setConfirmReset(false); setMessage('Your profile is back to its starting point.'); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } }}>Reset profile</button><button className="text-button" onClick={() => setConfirmReset(false)}>Keep it</button></div> : <button className="text-button" onClick={() => setConfirmReset(true)}>Reset profile</button>}</div></div>;
-}
-
-function Unlock({ onUnlock }: { onUnlock: () => Promise<void> }) {
-  const [code, setCode] = useState(''); const [busy, setBusy] = useState(false); const [error, setError] = useState('');
-  return <form className="unlock-form" onSubmit={async e => { e.preventDefault(); setBusy(true); setError(''); try { await api('/api/unlock', { method: 'POST', body: JSON.stringify({ code }) }); await onUnlock(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } }}><span className="unlock-icon"><Icon name="lock" size={28} /></span><p className="modal-intro">This instance uses an access code for live generation. Enter the code from the person hosting it.</p><label htmlFor="unlock-code">Access code</label><input id="unlock-code" type="password" value={code} onChange={e => setCode(e.target.value)} autoComplete="off" required />{error && <p className="form-error" role="alert">{error}</p>}<button className="primary-button" type="submit" disabled={!code.trim() || busy}>{busy ? 'Checking…' : 'Continue to my primer'}</button><p className="field-note">You can explore the sample primers without a code.</p></form>;
 }
 
 createRoot(document.getElementById('root')!).render(<React.StrictMode><App /></React.StrictMode>);

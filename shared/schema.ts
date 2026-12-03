@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { TeachingCapabilities } from './capabilities';
+import type { ConnectionStatus } from './models';
 
 export const SourceSchema = z.object({
   id: z.string(), title: z.string(), url: z.string().url(),
@@ -100,8 +101,8 @@ export const ProfileUpdateSchema = z.object({
   background: z.string().trim().max(800), goals: z.string().trim().max(800),
   presentation: ProfileSchema.shape.presentation, detail: ProfileSchema.shape.detail,
 });
-export type Stage = 'queued' | 'planning' | 'researching' | 'writing' | 'reviewing' | 'ready' | 'failed' | 'cancelled';
+export type Stage = 'queued' | 'screening' | 'planning' | 'researching' | 'writing' | 'reviewing' | 'ready' | 'failed' | 'cancelled';
 export interface Job { id: string; status: Stage; message: string; guideId?: string; error?: string; createdAt: string; updatedAt: string }
 export interface GuideSummary { id: string; title: string; subtitle: string; minutes: number; createdAt: string; mode: 'sample' | 'live' }
-export interface Bootstrap { profile: Profile; guides: GuideSummary[]; liveAvailable: boolean; unlocked: boolean; capabilities: TeachingCapabilities; samples: { id: string; title: string; query: string; description: string }[] }
+export interface Bootstrap { profile: Profile; guides: GuideSummary[]; liveAvailable: boolean; unlocked: boolean; modelConnection: ConnectionStatus; capabilities: TeachingCapabilities; samples: { id: string; title: string; query: string; description: string }[] }
 export interface LearningPlan { title: string; scope: string; objectives: string[]; prerequisites: string[]; outline: { title: string; purpose: string }[]; researchQueries: string[]; adaptation: string }

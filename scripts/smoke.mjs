@@ -10,6 +10,15 @@ function client() {
 }
 const first = client(); const second = client();
 const bootstrap = await first('/api/bootstrap'); assert.equal(bootstrap.status, 200); assert.ok(bootstrap.value.samples.length >= 2);
+assert.equal(bootstrap.value.liveAvailable, false); assert.equal(bootstrap.value.unlocked, false);
+assert.equal(bootstrap.value.modelConnection.connected, false);
+assert.equal(typeof bootstrap.value.modelConnection.available, 'boolean');
+const connection = await first('/api/model-connection'); assert.equal(connection.status, 200);
+assert.equal(connection.value.connected, false); assert.equal('apiKey' in connection.value, false);
+assert.equal((await first('/api/unlock', { method: 'POST', body: JSON.stringify({ code: 'unused-legacy-code' }) })).status, 410);
+const missingConnection = await first('/api/guides', { method: 'POST', body: JSON.stringify({ query: 'Explain entropy.', mode: 'live' }) });
+assert.equal(missingConnection.status, 409); assert.match(missingConnection.value.error, /connect.*(?:model|api)/i);
+assert.equal((await first('/api/guides', { method: 'POST', body: JSON.stringify({ query: '', mode: 'live' }) })).status, 400);
 assert.equal(bootstrap.value.capabilities.imageGeneration, false); assert.equal(bootstrap.value.capabilities.diagrams, true);
 assert.equal(bootstrap.value.capabilities.liveGeneration, bootstrap.value.liveAvailable);
 assert.ok(bootstrap.value.capabilities.limitations.some(limitation => /image generation tool/i.test(limitation)));
@@ -91,5 +100,6 @@ assert.equal((await second(`${commentsPath}/${comment.value.comment.id}`, { meth
 for (const saved of comments) assert.equal((await first(`${commentsPath}/${saved.id}`, { method: 'DELETE' })).status, 200);
 assert.deepEqual((await first(commentsPath)).value.comments, []);
 assert.equal((await second('/api/bootstrap')).value.profile.version, 1);
-assert.equal((await first('/api/guides', { method: 'POST', body: JSON.stringify({ query: 'Explain the attention mechanism', mode: 'live' }) })).status, bootstrap.value.liveAvailable ? 403 : 503);
-console.log('Smoke checks passed: generation, document selections across title/headings/objectives/elements, legacy comments, idempotency, feedback, reset, runtime capabilities, and access control.');
+assert.equal((await first('/api/model-connection', { method: 'DELETE' })).value.connected, false);
+assert.equal((await first('/api/guides', { method: 'POST', body: JSON.stringify({ query: 'Explain the attention mechanism', mode: 'live' }) })).status, 409);
+console.log('Smoke checks passed: visitor model connection status, retired access codes, no host-key fallback, sample generation, document selections, legacy comments, idempotency, feedback, reset, and access control.');

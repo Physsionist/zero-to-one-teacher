@@ -3,8 +3,12 @@ import { assertCommentAnchor } from '../shared/review';
 import { getSample } from '../core/sample';
 import { plan, research, write, review, proposeTeachingSkills, type PipelineConfig } from '../core/pipeline';
 import { mergeTeachingSkills } from '../core/adaptation';
+import { screenRequest, ScreeningUnavailableError } from '../core/screening';
+import { resolveJobModel } from './model-connection';
+
+class ScreeningDeclined extends Error {}
 import { assertGuide, HARNESS_VERSION } from '../core/validation';
-import { one, readGuide, updateJob, type JobRow, type Query, type Services } from './services';
+import { HttpError, one, readGuide, updateJob, type JobRow, type Query, type Services } from './services';
 
 export type StageRunner = <T>(name: string, run: () => Promise<T>) => Promise<T>;
 export async function runJob(jobId: string, services: Services, step: StageRunner) {
@@ -36,10 +40,7 @@ export async function runJob(jobId: string, services: Services, step: StageRunne
     await assertActive();
     return result;
   }
-  const config = (): PipelineConfig => ({ apiKey: services.config.apiKey ?? '', model: services.config.model,
-    accessCode: services.config.accessCode,
-    baseURL: services.config.baseURL, reasoningEffort: services.config.reasoningEffort,
-    reviewReasoningEffort: services.config.reviewReasoningEffort, useResponsesApi: services.config.useResponsesApi,
+  const config = async (): Promise<PipelineConfig> => ({ ...await resolveJobModel(services, jobId, job.profile_id),
     signal: AbortSignal.timeout(180_000) });
   try {
     await assertActive();
@@ -47,6 +48,13 @@ export async function runJob(jobId: string, services: Services, step: StageRunne
     const parentGuide = input.parentGuideId ? GuideSchema.parse(await readGuide(services, job.profile_id, input.parentGuideId)) : undefined;
     if (comments.length !== (input.commentIds?.length ?? 0) || comments.some((comment, index) => comment.id !== input.commentIds?.[index] || comment.guideId !== parentGuide?.id)) throw new Error('InvalidCommentSnapshot');
     for (const comment of comments) assertCommentAnchor(parentGuide!, comment.anchor);
+    if (input.mode === 'live') {
+      const screening = await cached('screen-request', async () => {
+        await updateJob(services, jobId, 'screening', 'Checking that this request fits technical and scientific learning.');
+        return screenRequest(input, await config(), { parentGuide, comments });
+      });
+      if (screening.decision !== 'allow') throw new ScreeningDeclined(screening.message);
+    }
     let effectiveProfile = profile;
     let inferredSkills: TeachingSkill[] = [];
     let adaptation: Guide['provenance']['adaptation'];
@@ -55,10 +63,10 @@ export async function runJob(jobId: string, services: Services, step: StageRunne
       const inference = await cached('learn-teaching-skills', async () => {
         await updateJob(services, jobId, 'planning', 'Considering the teaching preferences you asked us to remember.');
         try {
-          const skills = await proposeTeachingSkills(remembered, parentGuide, profile, config());
+          const skills = await proposeTeachingSkills(remembered, parentGuide, profile, await config());
           return { skills, limitation: skills.length ? '' : 'No durable teaching strategy was inferred from these comments.' };
         } catch (error) {
-          await services.reportFailure?.(jobId, error);
+          await services.reportFailure?.(jobId, new Error('A teaching stage failed. Provider diagnostics are withheld.'));
           console.error(JSON.stringify({ event: 'teaching_skill_inference_failed', jobId, errorType: error instanceof Error ? error.name : 'unknown' }));
           return { skills: [], limitation: 'The teaching strategy update failed. This revision still uses your selected comments.' };
         }
@@ -81,29 +89,29 @@ export async function runJob(jobId: string, services: Services, step: StageRunne
     } else {
       teachingPlan = await cached<LearningPlan>('plan', async () => {
         await updateJob(services, jobId, 'planning', 'Choosing a clear path through the topic.');
-        return plan(input, effectiveProfile, config(), parentGuide, comments);
+        return plan(input, effectiveProfile, await config(), parentGuide, comments);
       });
       const currentPlan = teachingPlan;
       const sources = await cached<Source[]>('research', async () => {
         await updateJob(services, jobId, 'researching', 'Reading sources and examining the research frontier.');
-        return research(currentPlan, config());
+        return research(currentPlan, await config());
       });
       guide = await cached('write', async () => {
         await updateJob(services, jobId, 'writing', 'Building the explanation, examples, and visuals.');
-        return write(currentPlan, sources, input, effectiveProfile, config(), [], undefined, parentGuide, comments);
+        return write(currentPlan, sources, input, effectiveProfile, await config(), [], undefined, parentGuide, comments);
       });
       let result = await cached('review', async () => {
         await updateJob(services, jobId, 'reviewing', 'Checking source support and the learning sequence.');
-        return review(guide, config(), { request: input, parentGuide, comments, profile: effectiveProfile });
+        return review(guide, await config(), { request: input, parentGuide, comments, profile: effectiveProfile });
       });
       if (!result.passed) {
         guide = await cached('repair', async () => {
           await updateJob(services, jobId, 'writing', 'Repairing gaps found during review.');
-          return write(currentPlan, sources, input, effectiveProfile, config(), result.issues, guide, parentGuide, comments);
+          return write(currentPlan, sources, input, effectiveProfile, await config(), result.issues, guide, parentGuide, comments);
         });
         result = await cached('review-repair', async () => {
           await updateJob(services, jobId, 'reviewing', 'Checking the revised explanation.');
-          return review(guide, config(), { request: input, parentGuide, comments, profile: effectiveProfile });
+          return review(guide, await config(), { request: input, parentGuide, comments, profile: effectiveProfile });
         });
       }
       if (!result.passed) throw new Error('ReviewFailed');
@@ -145,9 +153,10 @@ export async function runJob(jobId: string, services: Services, step: StageRunne
     });
     return { guideId: guide.id };
   } catch (error) {
-    await services.reportFailure?.(jobId, error);
+    await services.reportFailure?.(jobId, new Error('A teaching stage failed. Provider diagnostics are withheld.'));
     const reason = error instanceof Error ? error.message : 'UnknownFailure';
-    const message = reason === 'ReviewFailed' ? 'This draft did not pass review. Please try a narrower question.'
+    const message = error instanceof ScreeningDeclined || error instanceof ScreeningUnavailableError || error instanceof HttpError ? error.message
+      : reason === 'ReviewFailed' ? 'This draft did not pass review. Please try a narrower question.'
       : reason === 'JobDeadline' ? 'This guide exceeded its time budget. Please try a narrower question.'
       : 'We could not complete this guide. Your saved lessons are still available.';
     await updateJob(services, jobId, 'failed', message, message);

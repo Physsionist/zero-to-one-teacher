@@ -12,7 +12,7 @@ export interface TeachingCapabilities {
 export function getCapabilities(config: { apiKey?: string; accessCode?: string; model?: string }): TeachingCapabilities {
   return {
     model: config.model || 'unconfigured',
-    liveGeneration: Boolean(config.apiKey && config.accessCode && config.model),
+    liveGeneration: Boolean(config.apiKey && config.model),
     research: true, diagrams: true, equations: true, imageGeneration: false,
     limitations: [
       'This runtime has no image generation tool, even when the model provider offers image generation.',

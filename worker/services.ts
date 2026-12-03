@@ -11,7 +11,7 @@ export function parseReasoningEffort(value?: string) {
 export interface Services {
   db: Database;
   artifacts: { get(key: string): Promise<string | null>; put(key: string, value: string): Promise<void> };
-  config: { apiKey?: string; model: string; baseURL?: string; accessCode?: string; dailyLiveLimit: number; trustedOrigins?: string[];
+  config: { apiKey?: string; model: string; baseURL?: string; accessCode?: string; credentialEncryptionKey?: string; dailyLiveLimit: number; trustedOrigins?: string[];
     reasoningEffort?: ReturnType<typeof parseReasoningEffort>; reviewReasoningEffort?: ReturnType<typeof parseReasoningEffort>; useResponsesApi?: boolean };
   enqueue(jobId: string): Promise<void>;
   terminate?(jobId: string): Promise<void>;
