@@ -133,6 +133,10 @@ Feedback submissions use idempotency keys to prevent repeated application.
 ## Local execution
 
 The local Node.js server uses SQLite and file artifacts behind the same storage interfaces.
+The local server stores encrypted model credentials in `.cache/local/teaching.sqlite`.
+The server creates `.cache/local/model-credential-key` unless an environment variable supplies the encryption secret.
+Local mode avoids sending credentials through the hosted Teacher server.
+The selected model provider still receives credentials, prompts, and lesson content.
 The local runner reopens interrupted jobs and reuses completed stage outputs.
 Cloudflare runs the deployed API and durable outer workflow.
 Local smoke checks do not establish deployed Workers compatibility.
@@ -159,17 +163,22 @@ The public connection API rejects arbitrary base URLs.
 
 The browser sends the key over HTTPS and clears the field after connecting.
 The browser never saves the key in browser storage or URLs.
-The backend encrypts keys using AES-GCM and a separate 32-byte Worker secret.
+The backend encrypts keys using AES-256-GCM and a separate 32-byte Worker secret.
+Each connection uses a fresh random 96-bit nonce.
 Authenticated metadata binds each encrypted key to its connection, session, profile, provider, model, and expiry.
 The backend decrypts keys during provider calls, so the operator can access credentials during runtime.
 The API returns connection metadata without returning the key.
 Jobs, learner profiles, workflow parameters, and stage artifacts never contain raw API keys.
 The connection expires after 24 hours.
-Hourly cleanup deletes expired connections and cancels their unfinished jobs.
+Hourly cleanup deletes up to 100 expired connections and cancels their unfinished jobs.
 The backend rejects expired connections before cleanup runs.
-Disconnecting deletes the credential and cancels its unfinished jobs.
+Closing the browser does not delete the model connection.
+Disconnecting deletes the credential from the active database and cancels its unfinished jobs.
+Encrypted historical records can remain in [D1 Time Travel](https://developers.cloudflare.com/d1/reference/time-travel/) for seven or 30 days.
+The Worker encryption secret can decrypt those historical copies.
 The provider can still bill requests already in progress.
 Changing models requires completed jobs or an explicit disconnect.
+The [deployment guide](deployment.md#credential-privacy) explains hosted retention and local credential storage.
 
 ## PDF export
 

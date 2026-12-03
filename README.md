@@ -22,19 +22,25 @@ The public app requires no access code and never uses the host's API key for you
 
 ## Run locally
 
+Run Teacher on your computer for more control over your credentials.
+
 1. Install Node.js 24 or later.
-2. Run `npm ci`.
-3. Copy `.env.example` to `.dev.vars`.
-4. Configure the encryption secret using the [deployment instructions](docs/deployment.md).
+2. Run `git clone https://github.com/Physsionist/zero-to-one-teacher.git`.
+3. Run `cd zero-to-one-teacher`.
+4. Run `npm ci`.
 5. Run `npm run dev`.
 6. Open `http://127.0.0.1:5173`.
+7. Connect your API through **Model settings**.
 
-Sample lessons work without model credentials or an encryption secret.
-The web app checks tool calling when you connect a model API.
-The server encrypts your API key and expires the connection after 24 hours.
-The browser never saves your API key in browser storage.
-Disconnecting removes the stored key and cancels unfinished primers.
-The local server stores private data under the ignored `.cache/local` directory.
+Local mode avoids sending your API key to the hosted Teacher server.
+The local server creates its encryption secret automatically and stores encrypted credentials under the ignored `.cache/local` directory.
+Your selected provider still receives your API key, prompts, and lesson content.
+
+Hosted model connections last up to 24 hours.
+**Disconnect model** removes the key from active storage and cancels unfinished primers.
+Closing a tab does not disconnect.
+Encrypted copies can remain in database backups.
+Read the [credential privacy details](docs/deployment.md#credential-privacy) before connecting.
 
 ## Verify and deploy
 
