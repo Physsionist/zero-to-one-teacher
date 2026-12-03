@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import type { Block, Bootstrap, CreateGuide, Feedback, Guide, Job, Profile, Source } from '../shared/schema';
 import type { TeachingCapabilities } from '../shared/capabilities';
 import type { ConnectionStatus } from '../shared/models';
-import { api } from './api';
+import { api, ApiError } from './api';
 import { PrimerComments, PrimerReviewPanel } from './primer-comments';
 import { CapabilityDetails, TeachingPreferences } from './teaching-preferences';
 import { exportPrimerPdf } from './primer-pdf';
@@ -11,7 +11,7 @@ import { MathText } from './math-text';
 import { ModelConnection } from './model-connection';
 import './styles.css';
 
-type IconName = 'book' | 'plus' | 'clock' | 'chevron' | 'close' | 'menu' | 'person' | 'source' | 'check' | 'spark' | 'info' | 'lock';
+type IconName = 'book' | 'plus' | 'clock' | 'chevron' | 'close' | 'menu' | 'person' | 'source' | 'check' | 'spark' | 'info' | 'lock' | 'trash';
 function Icon({ name, size = 20, ...rest }: { name: IconName; size?: number } & React.SVGProps<SVGSVGElement>) {
   const paths: Record<IconName, React.ReactNode> = {
     book: <><path d="M12 5v15M3 4c4-1 7 0 9 2 2-2 5-3 9-2v15c-4-1-7 0-9 2-2-2-5-3-9-2Z" /></>,
@@ -26,6 +26,7 @@ function Icon({ name, size = 20, ...rest }: { name: IconName; size?: number } & 
     spark: <><path d="m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5Z" /></>,
     info: <><circle cx="12" cy="12" r="9" /><path d="M12 11v6M12 7h.01" /></>,
     lock: <><rect x="5" y="10" width="14" height="11" rx="2" /><path d="M8 10V6a4 4 0 0 1 8 0v4" /></>,
+    trash: <><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7" /></>,
   };
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" {...rest}>{paths[name]}</svg>;
 }
@@ -53,25 +54,49 @@ function App() {
   const [query, setQuery] = useState('');
   const [minutes, setMinutes] = useState(25);
   const [followup, setFollowup] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState<Pick<Guide, 'id' | 'title'> | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
+  const [deleteNotice, setDeleteNotice] = useState('');
+  const deletingRef = useRef(false);
+  const guideRef = useRef(guide); guideRef.current = guide;
+  const navigationVersion = useRef(0);
+  const loadingGuideId = useRef<string | null>(null);
+  const deletedGuideIds = useRef(new Set<string>());
 
   const loadGuide = useCallback(async (id: string) => {
+    if (deletedGuideIds.current.has(id)) return;
+    const navigation = ++navigationVersion.current; loadingGuideId.current = id;
     setLoading(true); setError(''); setMobileNav(false);
-    try { const next = await api<Guide>(`/api/guides/${encodeURIComponent(id)}`); setGuide(next); sessionSet(id); setFollowup(''); window.scrollTo({ top: 0 }); }
-    catch (e) { setError((e as Error).message); }
-    finally { setLoading(false); }
+    try {
+      const next = await api<Guide>(`/api/guides/${encodeURIComponent(id)}`);
+      if (navigation !== navigationVersion.current || deletedGuideIds.current.has(id)) return;
+      setGuide(next); sessionSet(id); setFollowup(''); window.scrollTo({ top: 0 });
+    }
+    catch (e) { if (navigation === navigationVersion.current) setError((e as Error).message); }
+    finally { if (navigation === navigationVersion.current) { loadingGuideId.current = null; setLoading(false); } }
   }, []);
-  const refreshBootstrap = useCallback(async () => { const next = await api<Bootstrap>('/api/bootstrap'); setBootstrap(next); return next; }, []);
+  const refreshBootstrap = useCallback(async () => {
+    const next = await api<Bootstrap>('/api/bootstrap');
+    const visible = { ...next, guides: next.guides.filter(item => !deletedGuideIds.current.has(item.id)) };
+    setBootstrap(visible); return visible;
+  }, []);
   const retryBootstrap = async () => { setLoading(true); setError(''); try { await refreshBootstrap(); } catch (e) { setError((e as Error).message); } finally { setLoading(false); } };
   useEffect(() => { document.title = guide ? `${guide.title} · Zero to One Teacher` : 'Zero to One Teacher · Learn from first principles'; }, [guide?.title]);
   useEffect(() => {
     let alive = true;
+    const navigation = ++navigationVersion.current;
     void (async () => {
       try {
         const next = await api<Bootstrap>('/api/bootstrap'); if (!alive) return; setBootstrap(next);
         const last = sessionGet();
-        if (last && next.guides.some(item => item.id === last)) { const saved = await api<Guide>(`/api/guides/${encodeURIComponent(last)}`); if (alive) setGuide(saved); }
-      } catch (e) { if (alive) setError((e as Error).message); }
-      finally { if (alive) setLoading(false); }
+        if (last && next.guides.some(item => item.id === last) && navigation === navigationVersion.current) {
+          loadingGuideId.current = last;
+          const saved = await api<Guide>(`/api/guides/${encodeURIComponent(last)}`);
+          if (alive && navigation === navigationVersion.current && !deletedGuideIds.current.has(last)) setGuide(saved);
+        }
+      } catch (e) { if (alive && navigation === navigationVersion.current) setError((e as Error).message); }
+      finally { if (alive && navigation === navigationVersion.current) { loadingGuideId.current = null; setLoading(false); } }
     })();
     return () => { alive = false; };
   }, []);
@@ -80,6 +105,7 @@ function App() {
     setCreating(true); setError('');
     try {
       const result = await api<{ jobId: string }>('/api/guides', { method: 'POST', body: JSON.stringify(request) });
+      ++navigationVersion.current; loadingGuideId.current = null; setLoading(false);
       setGuide(null); sessionSet(); setJob({ id: result.jobId, status: 'queued', message: 'Your request is queued.', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() });
       setMobileNav(false); window.scrollTo({ top: 0 });
     } catch (e) { setError((e as Error).message); }
@@ -102,7 +128,29 @@ function App() {
     void poll();
     return () => { stopped = true; clearTimeout(timer); };
   }, [job?.id, loadGuide, refreshBootstrap]);
-  const home = () => { setGuide(null); setError(''); setMobileNav(false); sessionSet(); window.scrollTo({ top: 0 }); };
+  const home = () => { ++navigationVersion.current; loadingGuideId.current = null; setLoading(false); setGuide(null); setError(''); setMobileNav(false); sessionSet(); window.scrollTo({ top: 0 }); };
+  const requestDelete = (target: Pick<Guide, 'id' | 'title'>) => { setDeleteError(''); setDeleteNotice(''); setDeleteTarget(target); };
+  const deletePrimer = async () => {
+    if (!deleteTarget || deletingRef.current) return;
+    const target = deleteTarget;
+    deletingRef.current = true; setDeleting(true); setDeleteError('');
+    try {
+      try { await api<{ deleted: true }>(`/api/guides/${encodeURIComponent(target.id)}`, { method: 'DELETE' }); }
+      catch (cause) { if (!(cause instanceof ApiError && cause.status === 404)) throw cause; }
+      deletedGuideIds.current.add(target.id);
+      setBootstrap(current => current ? { ...current, guides: current.guides.filter(item => item.id !== target.id) } : current);
+      if (loadingGuideId.current === target.id || (guideRef.current?.id === target.id && !loadingGuideId.current)) {
+        ++navigationVersion.current; loadingGuideId.current = null;
+        setGuide(null); setLoading(false); setFollowup(''); setError(''); sessionSet(); window.scrollTo({ top: 0 });
+      } else if (guideRef.current?.id === target.id) {
+        setGuide(null); setFollowup('');
+        if (sessionGet() === target.id) sessionSet();
+      }
+      setDeleteTarget(null); setMobileNav(false); setDeleteNotice('Primer deleted. Your learning preferences remain in your profile.');
+      window.requestAnimationFrame(() => document.getElementById('main')?.focus());
+    } catch (cause) { setDeleteError((cause as Error).message); }
+    finally { deletingRef.current = false; setDeleting(false); }
+  };
   const profileUpdated = (profile: Profile) => setBootstrap(current => current ? { ...current, profile } : current);
   const openSources = (id?: string) => { setSourceId(id); setModal('sources'); };
   const liveAvailable = Boolean(bootstrap?.liveAvailable);
@@ -130,9 +178,10 @@ function App() {
     <aside className={`sidebar ${mobileNav ? 'is-open' : ''}`} aria-label="Main navigation">
       <button className="brand-button" onClick={home} aria-label="Zero to One Teacher home"><Brand /></button>
       <button className="new-guide" onClick={home}><Icon name="plus" size={18} />New primer</button>
-      <div className="library-label">YOUR LIBRARY<span>{bootstrap?.guides.length || '—'}</span></div>
+      <div className="library-label">YOUR LIBRARY<span>{bootstrap ? bootstrap.guides.length : '—'}</span></div>
+      <p className="library-privacy">This library belongs to this browser on this device. Other browsers get separate libraries. Anyone using this browser can access it. No account sign-in.</p>
       <nav className="library" aria-label="Saved primers">
-        {bootstrap?.guides.map(item => <button key={item.id} className={`library-item ${guide?.id === item.id ? 'active' : ''}`} onClick={() => { setJob(null); void loadGuide(item.id); }}><Icon name="book" size={17} /><span><span className="library-title"><MathText text={item.title} /></span><span className="library-meta">{item.minutes} min read{item.mode === 'sample' ? ' · Sample' : ''}</span></span></button>)}
+        {bootstrap?.guides.map(item => <div className={`library-row ${guide?.id === item.id ? 'active' : ''}`} key={item.id}><button className={`library-item ${guide?.id === item.id ? 'active' : ''}`} onClick={() => { setJob(null); void loadGuide(item.id); }}><Icon name="book" size={17} /><span><span className="library-title"><MathText text={item.title} /></span><span className="library-meta">{item.minutes} min read{item.mode === 'sample' ? ' · Sample' : ''}</span></span></button><button className="library-delete" type="button" aria-label={`Delete primer: ${item.title}`} title={`Delete primer: ${item.title}`} disabled={creating || deleting} onClick={() => requestDelete(item)}><Icon name="trash" size={17} /></button></div>)}
         {bootstrap && bootstrap.guides.length === 0 && <p className="library-empty">Your primers will find a home here.</p>}
         {!bootstrap && <p className="library-empty">Loading your library…</p>}
       </nav>
@@ -141,9 +190,10 @@ function App() {
     <div className="workspace">
       <header className="topbar"><button className="icon-button mobile-menu" aria-label="Open navigation" onClick={() => setMobileNav(true)}><Icon name="menu" /></button><div className="mobile-brand"><Brand compact /></div><div className="breadcrumb"><span>YOUR LEARNING SPACE</span>{guide && <><span className="slash">/</span><span className="crumb-title"><MathText text={guide.title} /></span></>}</div><div className="topbar-right">{guide && <button className="quiet-button" onClick={() => openSources()} aria-label={`Inspect ${guide.sources.length} sources`}><Icon name="source" size={17} /><span>{guide.sources.length} sources</span></button>}<button className={`model-settings ${modelConnection?.connected ? 'is-connected' : ''}`} type="button" aria-label="Model settings" disabled={!bootstrap} onClick={() => { updatePendingRequest(null); setModal('model'); }}><span className="status-dot" /><span className="model-settings-long">Model settings</span><span className="model-settings-short">Model</span></button></div></header>
       <main id="main" tabIndex={-1}>
+        <p className="sr-only" role="status">{deleteNotice}</p>
         {error && <div role="alert" className="error-banner"><Icon name="info" /><span>{error}</span>{!bootstrap && <button className="text-button" onClick={() => void retryBootstrap()}>Try again</button>}<button className="icon-button" onClick={() => setError('')} aria-label="Dismiss error"><Icon name="close" size={17} /></button></div>}
         {loading ? <div className="page-loading" role="status"><span className="spinner" /><p>Opening your learning space…</p></div> : hasActiveJob || (job && ['failed', 'cancelled'].includes(job.status)) ? <JobView job={job!} onBack={() => { setJob(null); home(); }} onRefresh={() => { setJob(null); void refreshBootstrap().catch(e => setError(e.message)); }} /> : guide ? <>
-          <GuideReader key={guide.id} guide={guide} onSource={openSources} onProfile={() => setModal('profile')} onProfileUpdate={profileUpdated} liveAvailable={liveAvailable} creating={creating} capabilities={bootstrap?.capabilities} onRevise={createGuide} />
+          <GuideReader key={guide.id} guide={guide} onSource={openSources} onProfile={() => setModal('profile')} onProfileUpdate={profileUpdated} liveAvailable={liveAvailable} creating={creating} capabilities={bootstrap?.capabilities} onRevise={createGuide} onDelete={() => requestDelete(guide)} deleting={deleting} />
           <div className="followup-wrap no-print"><form className="followup-form" onSubmit={e => { e.preventDefault(); if (followup.trim().length >= 3) void createGuide({ query: guide.query, minutes: guide.minutes, mode: 'live', parentGuideId: guide.id, instruction: followup.trim() }); }}><label htmlFor="followup"><Icon name="spark" size={19} />Make it click.</label><p>Ask for another example, a clearer explanation, or a different perspective.</p><div className="followup-input"><input id="followup" value={followup} onChange={e => setFollowup(e.target.value)} maxLength={1000} placeholder="Help me understand…" disabled={creating} /><button className="primary-button refine-button" type="submit" disabled={creating || followup.trim().length < 3}>{creating ? 'Starting…' : 'Refine primer'}</button></div>{!liveAvailable && <p className="field-note">Connect your model to revise this primer. You can save comments without a connection.</p>}</form></div>
         </> : <div className="home-page">
           <div className="home-intro"><span className="eyebrow"><span className="tiny-line" />FOLLOW YOUR CURIOSITY</span><h1>A little more<br /><em>understanding.</em></h1><p>One question. A thoughtful primer.<br />A mental model you can take with you.</p></div>
@@ -162,6 +212,7 @@ function App() {
     {modal === 'profile' && bootstrap && <ModalFrame title="Your learning profile" onClose={() => setModal(null)}><ProfileEditor profile={bootstrap.profile} onSave={profileUpdated} /></ModalFrame>}
     {modal === 'sources' && guide && <ModalFrame title="Follow the evidence" onClose={() => setModal(null)} wide><Sources guide={guide} selectedId={sourceId} /></ModalFrame>}
     {modal === 'model' && <ModalFrame title="Your model connection" onClose={() => { setModal(null); updatePendingRequest(null); }}><ModelConnection connection={modelConnection} pendingRequest={Boolean(pendingRequest)} onChange={connectionChanged} /></ModalFrame>}
+    {deleteTarget && <ModalFrame title="Delete this primer?" initialFocus="[data-delete-cancel]" closeDisabled={deleting} onClose={() => { if (!deletingRef.current) setDeleteTarget(null); }}><div className="delete-primer-dialog" aria-busy={deleting}><p>You will delete <strong><MathText text={deleteTarget.title} /></strong> and its saved comments.</p><p>Your saved revisions and learning preferences stay. You can remove preferences in your learning profile.</p><p>This action cannot be undone.</p>{deleteError && <p className="form-error" role="alert">{deleteError}</p>}<div className="delete-primer-actions"><button className="quiet-button" data-delete-cancel type="button" disabled={deleting} onClick={() => setDeleteTarget(null)}>Cancel</button><button className="danger-button" type="button" disabled={deleting} onClick={() => void deletePrimer()}>{deleting ? 'Deleting…' : 'Delete primer'}</button></div>{deleting && <p role="status">Deleting the primer and its comments…</p>}</div></ModalFrame>}
   </>;
 }
 
@@ -172,9 +223,9 @@ function JobView({ job, onBack, onRefresh }: { job: Job; onBack: () => void; onR
   return <div className="job-page"><span className="eyebrow">A LITTLE THOUGHT GOES INTO THIS</span><h1>{failed ? 'Let’s try that again.' : 'Making the connections.'}</h1><p className="job-description">{failed ? job.error || job.message : 'Your primer is taking shape. Each stage has a purpose.'}</p><div className="job-stages" role="status" aria-live="polite">{stages.map((stage, i) => <div key={stage.id} className={`job-stage ${i === index ? 'current' : ''} ${index > i ? 'done' : ''}`}><span className="stage-marker">{index > i ? <Icon name="check" size={16} /> : i === index ? <span className="spinner" /> : i + 1}</span><div><h2>{stage.title}</h2><p>{stage.text}</p></div>{i === index && <span className="stage-active">In progress</span>}</div>)}</div><p className="job-message">{!failed && (job.status === 'queued' ? 'Your request is queued. We’ll show each stage as it starts.' : job.message)}</p>{failed ? <div className="job-actions"><button className="primary-button" onClick={onBack}>Back to your question</button><button className="text-button" onClick={() => { onRefresh(); onBack(); }}>Refresh library</button></div> : <p className="job-footnote"><Icon name="info" size={16} />Progress reflects the actual workflow. Research can take a few minutes.</p>}</div>;
 }
 
-function GuideReader({ guide, onSource, onProfile, onProfileUpdate, liveAvailable, creating, capabilities, onRevise }: {
+function GuideReader({ guide, onSource, onProfile, onProfileUpdate, liveAvailable, creating, capabilities, onRevise, onDelete, deleting }: {
   guide: Guide; onSource: (id?: string) => void; onProfile: () => void; onProfileUpdate: (profile: Profile) => void;
-  liveAvailable: boolean; creating: boolean; capabilities?: TeachingCapabilities; onRevise(request: CreateGuide): Promise<void>;
+  liveAvailable: boolean; creating: boolean; capabilities?: TeachingCapabilities; onRevise(request: CreateGuide): Promise<void>; onDelete(): void; deleting: boolean;
 }) {
   const article = useRef<HTMLElement>(null);
   const [exporting, setExporting] = useState(false);
@@ -202,9 +253,9 @@ function GuideReader({ guide, onSource, onProfile, onProfileUpdate, liveAvailabl
         try { await exportPrimerPdf(article.current, guide.title); }
         catch (cause) { setExportError((cause as Error).message); }
         finally { setExporting(false); }
-      }}>{exporting ? 'Preparing PDF…' : 'Export PDF'}</button><p>Your browser opens the print dialog. Choose Save as PDF.</p></div>
+      }}>{exporting ? 'Preparing PDF…' : 'Export PDF'}</button><button className="quiet-button reader-delete" type="button" disabled={creating || deleting || exporting} onClick={onDelete}><Icon name="trash" size={16} />Delete primer</button><p>Your browser opens the print dialog. Choose Save as PDF.</p></div>
       {exportError && <p className="form-error no-print" role="alert">{exportError}</p>}
-      {guide.provenance.parentGuideId && <p className="revision-notice">This primer revises an earlier guide using your feedback. Your original remains in your library.</p>}
+      {guide.provenance.parentGuideId && <p className="revision-notice">This primer revises an earlier guide using your feedback.</p>}
       {guide.provenance.adaptation && <p className="revision-notice">{guide.provenance.adaptation.saved ? 'The teacher saved teaching preferences from your comments. You can inspect or remove them in your learning profile.' : guide.provenance.adaptation.limitation}</p>}
       <CapabilityDetails capabilities={capabilities} />
       <section className="orientation-card" aria-label="Learning objectives"><span className="eyebrow">YOUR NORTH STAR</span><h2>By the end, you’ll be able to…</h2><ul>{guide.objectives.map((objective, i) => <li key={i}><span><Icon name="check" size={15} /></span><div className="objective-text"><ReviewText target={`objectives.${i}`} text={objective} /></div></li>)}</ul>{guide.prerequisites.length > 0 && <details className="prerequisites"><summary>What you’ll need to bring<Icon name="chevron" size={14} /></summary><ul>{guide.prerequisites.map((item, i) => <li key={i}><ReviewText target={`prerequisites.${i}`} text={item} /></li>)}</ul></details>}</section>
@@ -250,18 +301,19 @@ function FeedbackForm({ guideId, onProfileUpdate }: { guideId: string; onProfile
   </form></section>;
 }
 
-function ModalFrame({ title, onClose, wide, children }: { title: string; onClose: () => void; wide?: boolean; children: React.ReactNode }) {
+function ModalFrame({ title, onClose, wide, children, initialFocus, closeDisabled }: { title: string; onClose: () => void; wide?: boolean; children: React.ReactNode; initialFocus?: string; closeDisabled?: boolean }) {
   const titleId = useId(); const dialog = useRef<HTMLDivElement>(null); const closeRef = useRef(onClose); closeRef.current = onClose;
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null; const previous = document.body.style.overflow; document.body.style.overflow = 'hidden';
-    dialog.current?.querySelector<HTMLElement>('button, input, textarea, select, [tabindex="0"]')?.focus();
+    const initial = initialFocus ? dialog.current?.querySelector<HTMLElement>(initialFocus) : null;
+    (initial ?? dialog.current?.querySelector<HTMLElement>('button, input, textarea, select, [tabindex="0"]'))?.focus();
     const keyboard = (e: KeyboardEvent) => {
       if (e.key === 'Escape') closeRef.current();
-      if (e.key === 'Tab') { const elements = dialog.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), a[href], [tabindex="0"]'); if (!elements?.length) return; const first = elements[0], last = elements[elements.length - 1]; if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); } else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); } }
+      if (e.key === 'Tab') { const elements = dialog.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), a[href], [tabindex="0"]'); if (!elements?.length) { e.preventDefault(); return; } const first = elements[0], last = elements[elements.length - 1]; if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); } else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); } }
     };
     document.addEventListener('keydown', keyboard); return () => { document.body.style.overflow = previous; document.removeEventListener('keydown', keyboard); before?.focus(); };
   }, []);
-  return <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}><div className={`modal ${wide ? 'modal-wide' : ''}`} role="dialog" aria-modal="true" aria-labelledby={titleId} ref={dialog}><header className="modal-header"><h2 id={titleId}>{title}</h2><button className="icon-button" aria-label="Close dialog" onClick={onClose}><Icon name="close" /></button></header><div className="modal-body">{children}</div></div></div>;
+  return <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}><div className={`modal ${wide ? 'modal-wide' : ''}`} role="dialog" aria-modal="true" aria-labelledby={titleId} ref={dialog}><header className="modal-header"><h2 id={titleId}>{title}</h2><button className="icon-button" aria-label="Close dialog" disabled={closeDisabled} onClick={onClose}><Icon name="close" /></button></header><div className="modal-body">{children}</div></div></div>;
 }
 
 function Sources({ guide, selectedId }: { guide: Guide; selectedId?: string }) {

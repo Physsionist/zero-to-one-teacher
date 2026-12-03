@@ -76,6 +76,34 @@ Resetting the profile keeps saved primers and passage comments.
 Future revisions use comments you explicitly select again.
 Each device currently keeps a separate anonymous profile.
 
+## Manage your library
+
+The library belongs to an anonymous browser profile.
+The server checks ownership before listing, opening, revising, or deleting primers.
+Other browser profiles cannot access your saved primers through the API.
+Anyone using your browser profile can open its library.
+The server operator can access stored primers through backend administration.
+The app uses a 30-day browser cookie instead of account sign-in.
+Another device or private browsing window gets a separate profile.
+Clearing cookies or session expiry removes access without deleting saved data.
+The app cannot recover a profile after you lose its cookie.
+
+1. Open the saved primer or find its library entry.
+2. Select **Delete primer**.
+3. Read the confirmation and confirm deletion.
+
+Deletion removes the primer, its passage comments, and its feedback records from active storage.
+Deletion also removes that primer’s saved generation artifacts.
+The app keeps saved revisions and remembered teaching preferences.
+Saved revisions can contain passages or comments from the original.
+Separate revision histories can retain earlier passages or comments.
+Remove remembered preferences separately through your learning profile.
+The app blocks deletion while a revision of that primer runs.
+Wait for the revision to finish before deleting the original.
+Deletion does not erase exported PDFs, saved revisions, or database backups.
+Cloudflare can retain completed Workflow history after deletion.
+The app does not promise immediate erasure of every historical copy.
+
 ## Check capability limits
 
 The current runtime supports scholarly search, equations, process diagrams, and comparison tables.

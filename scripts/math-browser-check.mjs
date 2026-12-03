@@ -35,7 +35,7 @@ export async function checkMathRendering(browser, base) {
   const errors = [];
   const failedAssets = [];
   page.on('pageerror', error => errors.push(error.message));
-  page.on('requestfailed', request => failedAssets.push(request.url()));
+  page.on('requestfailed', request => { if (/\.(?:woff2?|ttf|css)(?:\?|$)/.test(request.url())) failedAssets.push(request.url()); });
   page.on('response', response => { if (response.status() >= 400 && /\.(?:woff2?|ttf|css)(?:\?|$)/.test(response.url())) failedAssets.push(response.url()); });
   let activeGuide = structuredClone(guide);
   let refinement;

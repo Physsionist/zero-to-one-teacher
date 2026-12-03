@@ -31,6 +31,24 @@ summary::-webkit-details-marker{display:none}
 @media(max-width:420px){.home-page{padding-left:21px;padding-right:21px}.home-intro h1{font-size:3.5rem}.question-card{padding-left:15px;padding-right:15px}.question-card>textarea{font-size:0.875rem}.sample-grid{grid-template-columns:1fr}.sample-card{display:grid;grid-template-columns:40px 1fr 15px;column-gap:12px;min-height:0;padding:17px 16px;align-items:center}.sample-glyph{grid-column:1;grid-row:1/3;margin:0;width:37px;height:37px}.sample-title{grid-column:2;grid-row:1;margin:0 0 5px;font-size:0.875rem}.sample-description{grid-column:2;grid-row:2;margin:0;font-size:0.875rem}.sample-link{grid-column:3;grid-row:1/3;font-size:0;gap:0}.sample-link svg{width:16px}.section-label>span{font-size:0.875rem}.section-label h2{font-size:0.875rem}.sample-note{font-size:0.875rem}.app-footer{margin-left:21px;margin-right:21px}.app-footer>span:last-child{display:none}.guide-page{padding-left:22px;padding-right:22px}.guide-title{font-size:2.688rem}.guide-subtitle{font-size:0.875rem}.orientation-card h2{font-size:1.562rem}.orientation-card{padding:20px 18px 0}.lesson-section>h2{font-size:1.938rem}.lesson-paragraph,.lesson-list{font-size:0.875rem}.followup-wrap{padding-left:22px;padding-right:22px}.feedback-section{padding:20px 17px}.feedback-choices{gap:5px}.feedback-choices>label{font-size:0.875rem;padding:8px 10px}.feedback-submit{align-items:flex-end}.feedback-submit>span{font-size:0.875rem}.feedback-section>.eyebrow{font-size:0.875rem;letter-spacing:1px}.feedback-section>h2{font-size:1.75rem}.feedback-submit .primary-button{font-size:0.875rem;min-height:34px;padding:8px 10px}.modal-backdrop{padding:11px}.modal{max-height:calc(100dvh - 22px)}.modal-header{padding:17px 18px}.modal-header h2{font-size:1.625rem}.modal-body{padding:21px 18px}.profile-selects{grid-template-columns:1fr}.profile-reset{flex-direction:column;gap:12px}.profile-reset>.text-button{margin-left:0}.reset-confirm{align-items:flex-start}.source-access{font-size:0.875rem}.sources-list h3{font-size:0.875rem}.source-authors{font-size:0.875rem}.modal-intro{line-height:1.9}.check-label{font-size:0.875rem;letter-spacing:.7px}.check-label>span{font-size:0.875rem}.understanding-check h3{font-size:1.375rem}.error-banner{margin-left:21px;margin-right:21px}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}*,*:before,*:after{transition:none!important}.spinner{animation-duration:2.5s}.sample-card:not(:disabled):hover{transform:none}}
 
+/* Library controls stay visible for keyboard, pointer, and touch users. */
+.library-privacy{margin:0 8px 15px;color:#b5c8ce;font-size:.75rem;line-height:1.7}
+.library-row{display:flex;align-items:center;gap:2px;margin-bottom:5px;border-radius:6px}
+.library-row.active{background:#25434f}
+.library-row .library-item{min-width:0;flex:1;margin-bottom:0}
+.library-row .library-item.active{background:transparent;border-color:transparent}
+.library-delete{display:flex;align-items:center;justify-content:center;flex:0 0 40px;min-height:44px;border:1px solid transparent;border-radius:5px;color:#b7cbd0;background:transparent}
+.library-delete:hover{color:#ffe1cf;background:#ffffff12}
+.library-delete:focus-visible{outline:2px solid #c4e3d7;outline-offset:-2px}
+.library-delete:disabled{opacity:.45;cursor:wait}
+.reader-delete{color:#8c5045}
+.primer-export .reader-delete{margin-left:auto;display:inline-flex;gap:7px;align-items:center;min-height:44px}
+.delete-primer-dialog>p{font-size:1rem;line-height:1.8;margin:0 0 18px}
+.delete-primer-dialog strong{font-weight:600;overflow-wrap:anywhere}
+.delete-primer-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:13px;margin-top:25px}
+.delete-primer-actions>button{min-height:44px;padding:10px 18px}
+@media(max-width:640px){.primer-export{flex-wrap:wrap}.primer-export .reader-delete{margin-left:0}.primer-export>p{flex-basis:100%}.library-privacy{font-size:.75rem}}
+
 /* The reading scale stays consistent across devices and respects browser settings. */
 .home-intro>p,.sample-description,.lesson-paragraph,.lesson-list,.section-purpose,.sample-disclaimer p,.orientation-card>ul li,.prerequisites ul,.callout p,.comparison-figure figcaption p,.process-figure figcaption p,.figure-takeaway,.process-steps p,.deep-dive p,.understanding-check details p,.next-steps>p,.next-steps li,.feedback-section>p,.feedback-saved p,.followup-form>p,.modal-intro,.profile-memories>p,.profile-memories li p,.profile-reset p,.sources-list blockquote,.source-limitation,.job-description,.job-stage p,.job-message{font-size:1rem;line-height:1.8}
 .guide-subtitle{font-size:1.125rem;line-height:1.8}.callout h3,.process-steps h4,.source-authors{font-size:1rem}.comparison-figure h3,.process-figure h3{font-size:1.125rem}.lesson-paragraph,.lesson-list{line-height:1.95}.question-card>textarea{font-size:1.125rem;line-height:1.7}.question-card{padding:24px}.question-card>textarea{min-height:100px}

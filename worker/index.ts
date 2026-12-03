@@ -5,28 +5,23 @@ import type { Query, Services } from './services';
 import { cleanupExpiredConnections } from './model-connection';
 import { ScreeningUnavailableError } from '../core/screening';
 import { HttpError } from './services';
+import { databaseArtifacts } from './artifacts';
 
 type AppEnv = Env & { MODEL_CREDENTIAL_ENCRYPTION_KEY?: string };
 function services(env: AppEnv): Services {
   const prepare = (query: Query) => env.DB.prepare(query.sql).bind(...(query.params ?? []));
+  const db: Services['db'] = {
+    async query<T>(query: Query) {
+      const result = await prepare(query).all<T>();
+      return { rows: result.results, changes: result.meta.changes };
+    },
+    async transaction(queries: Query[]) {
+      const results = await env.DB.batch<Record<string, unknown>>(queries.map(prepare));
+      return results.map(result => ({ rows: result.results, changes: result.meta.changes }));
+    },
+  };
   return {
-    db: {
-      async query<T>(query: Query) {
-        const result = await prepare(query).all<T>();
-        return { rows: result.results, changes: result.meta.changes };
-      },
-      async transaction(queries: Query[]) {
-        const results = await env.DB.batch<Record<string, unknown>>(queries.map(prepare));
-        return results.map(result => ({ rows: result.results, changes: result.meta.changes }));
-      },
-    },
-    artifacts: {
-      async get(key) { return (await env.DB.prepare('SELECT body FROM artifacts WHERE key = ?').bind(key).first<{ body: string }>())?.body ?? null; },
-      async put(key, value) {
-        if (new TextEncoder().encode(value).byteLength > 500_000) throw new Error('Artifact exceeds the preview storage budget.');
-        await env.DB.prepare('INSERT INTO artifacts (key, body, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET body = excluded.body, updated_at = excluded.updated_at').bind(key, value, new Date().toISOString()).run();
-      },
-    },
+    db, artifacts: databaseArtifacts(db),
     config: { model: '', credentialEncryptionKey: env.MODEL_CREDENTIAL_ENCRYPTION_KEY,
       dailyLiveLimit: Math.max(1, Math.min(100, Number(env.DAILY_LIVE_LIMIT) || 10)) },
     async enqueue(jobId) { await env.TEACHING.create({ id: jobId, params: { jobId } }); },

@@ -16,6 +16,7 @@ The public app requires no access code and never uses the host's API key for you
 - Highlight primer content, comment in the review panel, and choose feedback to remember.
 - Inspect or remove inferred teaching preferences in your profile.
 - Export primers through your browser’s Save as PDF option.
+- Delete saved primers from the library or reader after confirming deletion.
 - Use the web client for generation and revisions.
 - Explore samples, profiles, and saved primers through the [native iPhone client](apps/ios/README.md).
 - Inspect the [architecture](docs/architecture.md) and [teaching principles](docs/teaching.md), and [adaptation](docs/adaptation.md).
@@ -49,7 +50,12 @@ Read the [credential privacy details](docs/deployment.md#credential-privacy) bef
 3. Follow the [deployment instructions](docs/deployment.md).
 
 This release uses anonymous device sessions.
+Your library belongs to your browser profile.
+Other browser profiles cannot access your saved primers through the API.
+Anyone using your browser profile can access its library.
+Clearing cookies or session expiry removes access without deleting saved data.
 The project does not yet provide account sign-in or automatic profile synchronization between devices.
+The [library guide](docs/adaptation.md#manage-your-library) explains privacy and deletion.
 Research coverage depends on accessible sources.
 Model review cannot guarantee factual correctness or learning outcomes.
 

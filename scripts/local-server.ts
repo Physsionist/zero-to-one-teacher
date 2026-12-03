@@ -1,10 +1,12 @@
 import { createServer } from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdir, readFile, writeFile, rename, readdir } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, rename, readdir, rm } from 'node:fs/promises';
 import { resolve, dirname } from 'node:path';
 import { handleAPI } from '../worker/api';
 import { runJob } from '../worker/runner';
 import type { Database, Query, QueryResult, Services } from '../worker/services';
+import { HttpError } from '../worker/services';
+import { artifactJob, canWriteArtifact, jobArtifactKeys } from '../worker/artifacts';
 import { randomBytes } from 'node:crypto';
 
 const root = resolve('.cache/local');
@@ -45,6 +47,14 @@ function artifactPath(key: string) {
   if (!/^[a-zA-Z0-9_./-]+$/.test(key) || key.includes('..')) throw new Error('Invalid artifact key');
   return resolve(root, 'artifacts', key);
 }
+const artifactLocks = new Map<string, Promise<void>>();
+async function withArtifactLock(profileId: string, jobId: string, action: () => Promise<void>) {
+  const key = `${profileId}/${jobId}`;
+  const pending = (artifactLocks.get(key) ?? Promise.resolve()).catch(() => {}).then(action);
+  artifactLocks.set(key, pending);
+  try { await pending; }
+  finally { if (artifactLocks.get(key) === pending) artifactLocks.delete(key); }
+}
 const encryptionKeyPath = resolve(root, 'model-credential-key');
 const credentialEncryptionKey = process.env.MODEL_CREDENTIAL_ENCRYPTION_KEY ?? await (async () => {
   try { return (await readFile(encryptionKeyPath, 'utf8')).trim(); }
@@ -60,8 +70,33 @@ const services: Services = {
   artifacts: {
     async get(key) { try { return await readFile(artifactPath(key), 'utf8'); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error; } },
     async put(key, value) {
-      const path = artifactPath(key); await mkdir(dirname(path), { recursive: true });
-      const temporary = `${path}.${crypto.randomUUID()}.tmp`; await writeFile(temporary, value, { mode: 0o600 }); await rename(temporary, path);
+      const { profileId, jobId } = artifactJob(key);
+      await withArtifactLock(profileId, jobId, async () => {
+        if (!await canWriteArtifact(db, profileId, jobId)) throw new HttpError(409, 'This primer is no longer active.');
+        const path = artifactPath(key); await mkdir(dirname(path), { recursive: true });
+        const temporary = `${path}.${crypto.randomUUID()}.tmp`;
+        try { await writeFile(temporary, value, { mode: 0o600 }); await rename(temporary, path); }
+        finally { await rm(temporary, { force: true }); }
+        if (!await canWriteArtifact(db, profileId, jobId)) {
+          await rm(path, { force: true });
+          throw new HttpError(409, 'This primer is no longer active.');
+        }
+      });
+    },
+    async deleteJob(profileId, jobId) {
+      const keys = jobArtifactKeys(profileId, jobId);
+      await withArtifactLock(profileId, jobId, async () => {
+        await rm(artifactPath(keys.guide), { force: true });
+        await rm(artifactPath(keys.runs), { recursive: true, force: true });
+        // A process interruption can leave a temporary guide file before its atomic rename.
+        const directory = dirname(artifactPath(keys.guide));
+        let names: string[];
+        try { names = await readdir(directory); }
+        catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return; throw error; }
+        for (const name of names.filter(name => name.startsWith(`${jobId}.json.`) && name.endsWith('.tmp'))) {
+          await rm(resolve(directory, name), { force: true });
+        }
+      });
     },
   },
   config: { model: '', credentialEncryptionKey,

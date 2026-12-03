@@ -58,7 +58,7 @@ function fixture(inputOverrides: Record<string, unknown> = {}) {
         return operations.map(() => ({ rows: [], changes: 1 }));
       },
     },
-    artifacts: { get: vi.fn(async key => artifacts.get(key) ?? null), put: vi.fn(async (key, value) => { artifacts.set(key, value); }) },
+    artifacts: { get: vi.fn(async key => artifacts.get(key) ?? null), put: vi.fn(async (key, value) => { artifacts.set(key, value); }), deleteJob: vi.fn(async () => {}) },
     config: { apiKey: 'synthetic-test-key', model: 'synthetic-model', dailyLiveLimit: 10 }, enqueue: vi.fn(async () => {}), reportFailure: vi.fn(async () => {}),
   };
   connections.unitModels.set(services, { apiKey: 'synthetic-reader-api-key', model: 'synthetic-reader-model', provider: 'openai' });
@@ -333,6 +333,22 @@ describe('persistent learner strategy adaptation', () => {
     expect(context.sqlite.prepare('SELECT status FROM jobs WHERE id = ?').get(context.jobId)?.status).toBe('cancelled');
     expect(pipeline.plan).not.toHaveBeenCalled();
     expect(context.profile(context.profileId).teachingSkills).toEqual([]);
+  });
+
+  it('cannot restore a primer deleted while its final Workflow step returns', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const context = await rememberedRevision();
+    const deletingStep = async <T>(name: string, action: () => Promise<T>): Promise<T> => {
+      const result = await action();
+      if (name.endsWith('-publish')) expect((await context.client(`/api/guides/${context.jobId}`, 'DELETE')).status).toBe(200);
+      return result;
+    };
+    await expect(runJob(context.jobId, context.services, deletingStep)).rejects.toThrow('Guide generation failed');
+    expect((await context.client(`/api/guides/${context.jobId}`)).status).toBe(404);
+    expect(context.sqlite.prepare('SELECT status, input, comments_snapshot FROM jobs WHERE id = ?').get(context.jobId)).toEqual({ status: 'cancelled', input: '{}', comments_snapshot: '[]' });
+    expect([...context.artifacts.keys()].some(key => key.startsWith(`runs/${context.profileId}/${context.jobId}/`) || key === `guides/${context.profileId}/${context.jobId}.json`)).toBe(false);
+    await expect(runJob(context.jobId, context.services, context.step)).resolves.toBeUndefined();
+    expect((await context.client(`/api/guides/${context.jobId}`)).status).toBe(404);
   });
 
   it('rolls back the profile update when guide publication fails in the same transaction', async () => {

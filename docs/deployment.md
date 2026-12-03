@@ -22,6 +22,7 @@ Cloudflare may require account activation for individual products.
 The Worker requires a valid encryption secret before accepting model connections.
 Sample lessons work without that secret.
 Migration `0003_model_connections.sql` creates encrypted connection storage and job mappings.
+Migration `0004_guide_deletions.sql` adds deletion identifiers for safe cleanup retries.
 The Worker encrypts API keys using AES-256-GCM and authenticates each connection's ownership and metadata.
 Connections expire after 24 hours.
 The hourly cleanup removes up to 100 expired connections and cancels their unfinished jobs.

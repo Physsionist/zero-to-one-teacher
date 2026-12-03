@@ -130,6 +130,27 @@ Feedback submissions use idempotency keys to prevent repeated application.
 - The user's model connection permits live generation without a preview access code.
 - Account sign-in and profile synchronization require a later implementation.
 
+## Library privacy and deletion
+
+Each browser profile receives an anonymous identity through its 30-day session cookie.
+The API scopes library listings and primer access to that identity’s profile.
+Another visitor cannot list, read, revise, or delete someone else’s primers through the API.
+Someone using the same browser profile shares its library access.
+The server operator can access stored primers through backend administration.
+Session expiry and cookie removal do not delete stored primers.
+
+The owner can delete a primer through `DELETE /api/guides/:id`.
+The web client provides confirmation controls in the library and reader.
+Deletion removes the primer, comments, feedback, and its saved generation artifacts from active storage.
+Deletion preserves saved revisions, remembered teaching preferences, and model connections.
+The API blocks deletion while a revision of the primer remains active.
+Job admission checks that a revision’s parent still exists.
+Deletion prevents completed Workflow callbacks from republishing the primer.
+Deletion keeps minimal identifiers and clears that job’s request, profile snapshot, and comment snapshot.
+Database backups and completed Workflow history can retain historical copies.
+Separate revision histories can retain earlier passages and comment snapshots.
+The [library guide](adaptation.md#manage-your-library) explains user controls and identity limits.
+
 ## Local execution
 
 The local Node.js server uses SQLite and file artifacts behind the same storage interfaces.

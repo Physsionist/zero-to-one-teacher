@@ -6,6 +6,7 @@ import { applyFeedback } from '../core/adaptation';
 import { screenRequest, screenRequestText } from '../core/screening';
 import { ModelConnectionInputSchema } from '../shared/models';
 import { buildModelConfig, disconnectConnection, getConnectionStatus, resolveSessionModel, saveConnection } from './model-connection';
+import { deleteGuide } from './guide-deletion';
 import { samples, getSample } from '../core/sample';
 import { HttpError, one, publicJob, readGuide, readProfile, type JobRow, type Services } from './services';
 
@@ -147,10 +148,14 @@ export async function handleAPI(request: Request, services: Services): Promise<R
         const serialized = JSON.stringify(input);
         const comment = CommentSchema.parse({ ...input, id: crypto.randomUUID(), guideId: guide.id, createdAt: now() });
         const result = await services.db.query({ sql: `INSERT OR IGNORE INTO comments (id, profile_id, guide_id, idempotency_key, request, body, created_at)
-          SELECT ?, ?, ?, ?, ?, ?, ? WHERE (SELECT count(*) FROM comments WHERE profile_id = ? AND guide_id = ?) < 100`,
-          params: [comment.id, user.profileId, guide.id, input.idempotencyKey, serialized, JSON.stringify(comment), comment.createdAt, user.profileId, guide.id] });
+          SELECT ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM guides WHERE id = ? AND profile_id = ?)
+          AND (SELECT count(*) FROM comments WHERE profile_id = ? AND guide_id = ?) < 100`,
+          params: [comment.id, user.profileId, guide.id, input.idempotencyKey, serialized, JSON.stringify(comment), comment.createdAt, guide.id, user.profileId, user.profileId, guide.id] });
         const stored = await one<{ request: string; body: string }>(services, 'SELECT request, body FROM comments WHERE profile_id = ? AND guide_id = ? AND idempotency_key = ?', [user.profileId, guide.id, input.idempotencyKey]);
-        if (!stored) throw new HttpError(429, 'This guide has reached its limit of 100 comments. Remove a comment first.');
+        if (!stored) {
+          if (!await one(services, 'SELECT id FROM guides WHERE id = ? AND profile_id = ?', [guide.id, user.profileId])) throw new HttpError(404, 'Guide not found.');
+          throw new HttpError(429, 'This guide has reached its limit of 100 comments. Remove a comment first.');
+        }
         if (stored.request !== serialized) throw new HttpError(409, 'This request key already saved a different comment. Use a new key.');
         return respond({ comment: CommentSchema.parse(JSON.parse(stored.body)), created: Boolean(result.changes) }, result.changes ? 201 : 200);
       }
@@ -200,14 +205,17 @@ export async function handleAPI(request: Request, services: Services): Promise<R
       } else await spendQuota(services, `sample:${user.profileId}:${now().slice(0, 10)}`, 50);
       const id = crypto.randomUUID(); const time = now();
       const admission = await services.db.transaction([{ sql: `INSERT INTO jobs (id, profile_id, input, profile_snapshot, comments_snapshot, status, message, created_at, updated_at)
-        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ? = 'sample' OR (
+        SELECT ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE (? IS NULL OR EXISTS (SELECT 1 FROM guides WHERE id = ? AND profile_id = ?)) AND (? = 'sample' OR (
         (SELECT count(*) FROM jobs WHERE profile_id = ? AND status NOT IN ('ready', 'failed', 'cancelled')) < 2
-        AND EXISTS (SELECT 1 FROM model_connections WHERE id = ? AND session_hash = ? AND profile_id = ? AND expires_at > ?))`,
-        params: [id, user.profileId, JSON.stringify(input), JSON.stringify(profile), JSON.stringify(comments), 'queued', 'Your guide is queued.', time, time, input.mode, user.profileId, connectionId ?? null, user.tokenHash, user.profileId, time] }, ...(connectionId ? [{
+        AND EXISTS (SELECT 1 FROM model_connections WHERE id = ? AND session_hash = ? AND profile_id = ? AND expires_at > ?)))`,
+        params: [id, user.profileId, JSON.stringify(input), JSON.stringify(profile), JSON.stringify(comments), 'queued', 'Your guide is queued.', time, time, input.parentGuideId ?? null, input.parentGuideId ?? null, user.profileId, input.mode, user.profileId, connectionId ?? null, user.tokenHash, user.profileId, time] }, ...(connectionId ? [{
           sql: 'INSERT INTO job_model_connections (job_id, connection_id, profile_id) SELECT id, ?, profile_id FROM jobs WHERE id = ? AND profile_id = ?',
           params: [connectionId, id, user.profileId],
         }] : [])]);
       if (!admission[0].changes) {
+        if (input.parentGuideId && !await one(services, 'SELECT id FROM guides WHERE id = ? AND profile_id = ?', [input.parentGuideId, user.profileId])) {
+          throw new HttpError(404, 'This primer was deleted. Start a new question instead.');
+        }
         if (connectionId) {
           const latest = await resolveSessionModel(services, user.tokenHash, user.profileId);
           if (latest.connectionId !== connectionId) throw new HttpError(409, 'Your model connection changed. Submit your question again.');
@@ -233,6 +241,10 @@ export async function handleAPI(request: Request, services: Services): Promise<R
     }
     const guideMatch = url.pathname.match(/^\/api\/guides\/([a-zA-Z0-9-]+)(\/feedback)?$/);
     if (guideMatch) {
+      if (!guideMatch[2] && request.method === 'DELETE') {
+        await deleteGuide(services, user.profileId, guideMatch[1]);
+        return respond({ deleted: true });
+      }
       const guide = await readGuide(services, user.profileId, guideMatch[1]);
       if (!guideMatch[2] && request.method === 'GET') return respond(guide);
       if (guideMatch[2] && request.method === 'POST') {
@@ -242,10 +254,11 @@ export async function handleAPI(request: Request, services: Services): Promise<R
           if (await one(services, 'SELECT id FROM feedback WHERE id = ?', [feedbackId])) return respond({ profile: previous });
           const next = applyFeedback(previous, guide, feedback);
           const result = await services.db.transaction([
-            { sql: "UPDATE profiles SET body = ?, updated_at = ? WHERE id = ? AND json_extract(body, '$.version') = ? AND NOT EXISTS (SELECT 1 FROM feedback WHERE id = ?)", params: [JSON.stringify(next), now(), user.profileId, previous.version, feedbackId] },
+            { sql: "UPDATE profiles SET body = ?, updated_at = ? WHERE id = ? AND json_extract(body, '$.version') = ? AND NOT EXISTS (SELECT 1 FROM feedback WHERE id = ?) AND EXISTS (SELECT 1 FROM guides WHERE id = ? AND profile_id = ?)", params: [JSON.stringify(next), now(), user.profileId, previous.version, feedbackId, guide.id, user.profileId] },
             { sql: 'INSERT OR IGNORE INTO feedback (id, profile_id, guide_id, body, created_at) SELECT ?, ?, ?, ?, ? WHERE changes() = 1', params: [feedbackId, user.profileId, guide.id, JSON.stringify(feedback), now()] },
           ]);
           if (result[0].changes) return respond({ profile: next });
+          if (!await one(services, 'SELECT id FROM guides WHERE id = ? AND profile_id = ?', [guide.id, user.profileId])) throw new HttpError(404, 'Guide not found.');
         }
         throw new HttpError(409, 'Your profile changed while saving feedback. Please try again.');
       }

@@ -5,6 +5,8 @@ import { initialProfile, type Guide, type Profile } from '../shared/schema';
 import { getSample } from '../core/sample';
 import { handleAPI } from './api';
 import type { Query, QueryResult, Services } from './services';
+import { HttpError } from './services';
+import { artifactJob, jobArtifactKeys } from './artifacts';
 
 export function testServices() {
   const sqlite = new DatabaseSync(':memory:');
@@ -25,7 +27,18 @@ export function testServices() {
         catch (error) { sqlite.exec('ROLLBACK'); throw error; }
       },
     },
-    artifacts: { get: vi.fn(async key => artifacts.get(key) ?? null), put: vi.fn(async (key, value) => { artifacts.set(key, value); }) },
+    artifacts: {
+      get: vi.fn(async key => artifacts.get(key) ?? null),
+      put: vi.fn(async (key, value) => {
+        const { profileId, jobId } = artifactJob(key);
+        if (!sqlite.prepare("SELECT id FROM jobs WHERE id = ? AND profile_id = ? AND status != 'cancelled'").get(jobId, profileId)) throw new HttpError(409, 'This primer is no longer active.');
+        artifacts.set(key, value);
+      }),
+      deleteJob: vi.fn(async (profileId, jobId) => {
+        const keys = jobArtifactKeys(profileId, jobId);
+        for (const key of artifacts.keys()) if (key === keys.guide || key.startsWith(keys.runs)) artifacts.delete(key);
+      }),
+    },
     config: { apiKey: 'synthetic-api-key', accessCode: 'synthetic-access-code', model: 'synthetic-model', credentialEncryptionKey: btoa('s'.repeat(32)), dailyLiveLimit: 10 },
     enqueue: vi.fn(async () => {}), reportFailure: vi.fn(async () => {}),
   };
